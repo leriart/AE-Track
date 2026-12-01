@@ -2790,6 +2790,29 @@ function rxFuelMapaURL(inc, ancho, alto) {
     return url;
 }
 
+// Mapa de calles con la traza (OSM). Usa el mini-mapa que ya pinta el informe
+// de geocercas; si no esta disponible (pruebas/sample), la hoja cae al croquis
+// SVG. El visor de impresion espera a que carguen los tiles antes de imprimir.
+function rxFuelMapaCallesHTML(inc, ancho, alto) {
+    if (typeof rxMiniMapaHTML !== 'function' || !inc) return '';
+    const track = ((inc.track || [])).filter((p) => p && isFinite(Number(p.lat)) && isFinite(Number(p.lon)));
+    const lat = (inc.lat != null && isFinite(Number(inc.lat))) ? Number(inc.lat) : null;
+    const lon = (inc.lon != null && isFinite(Number(inc.lon))) ? Number(inc.lon) : null;
+    if (!track.length && lat == null) return '';
+    const lineas = (track.length >= 2)
+        ? [{ pts: track.map((p) => ({ lat: Number(p.lat), lon: Number(p.lon) })), color: '#1f4e79', width: 3, opacity: 0.92 }]
+        : [];
+    const marcas = [];
+    if (lat != null && lon != null) marcas.push({ lat: lat, lon: lon, color: '#b30b27', radio: 7, txt: 'Incidencia' });
+    if (track.length >= 2) {
+        marcas.push({ lat: track[0].lat, lon: track[0].lon, color: '#2e7d32', radio: 5, txt: 'Inicio' });
+        marcas.push({ lat: track[track.length - 1].lat, lon: track[track.length - 1].lon, color: '#1f4e79', radio: 5, txt: 'Fin' });
+    }
+    try {
+        return '<div class="rx-inc-calles">' + rxMiniMapaHTML({ lineas: lineas, marcas: marcas }, ancho || 660, alto || 250) +
+            '<div class="rx-inc-mapa-pie">Mapa \u00a9 OpenStreetMap</div></div>';
+    } catch (_) { return ''; }
+}
 const RX_INC_CSS = [
     '.rx-inc-doc{background:#e9edf3;padding:10px 0;color:#1b2230;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif}',
     '.rx-inc-hoja{background:#fff;width:190mm;min-height:273mm;margin:0 auto 12px;padding:11mm 11mm 9mm;box-sizing:border-box;box-shadow:0 2px 14px rgba(20,30,50,.14);page-break-after:always;break-after:page;position:relative;page:rxinc}',
@@ -2811,6 +2834,10 @@ const RX_INC_CSS = [
     '.rx-inc-mapa img{display:block;width:100%;height:auto;border:1px solid #dbe2ec;border-radius:6px;background:#f2f5f9}',
     '.rx-inc-mapa-pie{font-size:8.5px;color:#9aa6b5;text-align:right;margin-top:2px}',
     '.rx-inc-mapa-fallback{display:none}',
+    '.rx-inc-calles .rondo-mm-print{max-width:100%;margin:0}',
+    '.rondo-mm-print{position:relative;overflow:hidden;background:#eef1f6;border:1px solid #d9dce4;border-radius:6px;margin:4px 0 6px}',
+    '.rondo-mm-print .rondo-mm-tile{position:absolute;width:256px;height:256px}',
+    '.rondo-mm-print svg{position:absolute;left:0;top:0}',
     '.rx-inc-leyenda{display:flex;gap:14px;font-size:9.5px;color:#5b6776;margin-top:3px}',
     '.rx-inc-leyenda span{display:inline-flex;align-items:center;gap:5px}',
     '.rx-inc-leyenda i{width:10px;height:10px;border-radius:2px;display:inline-block}',
@@ -2837,9 +2864,10 @@ function rxFuelIncidenciaHTML(inc, n, total) {
         ? 'https://www.google.com/maps?q=' + Number(inc.lat).toFixed(5) + ',' + Number(inc.lon).toFixed(5)
         : '';
     const num = 'Incidencia ' + n + (total ? ' de ' + total : '');
-    // v8.18: el mapa de la hoja es SVG (siempre se dibuja, tambien al imprimir).
-    // La imagen de calles se usa en el correo; aqui quedan los enlaces.
-    const mapaHtml = rxFuelMapaSVG(inc, 680, 260);
+    // v8.18: el mapa de la hoja es un mapa de calles (OSM) con la traza; si no
+    // esta el mini-mapa, cae al croquis SVG (siempre se dibuja). La imagen de
+    // calles del correo es aparte (Yandex estatico).
+    const mapaHtml = rxFuelMapaCallesHTML(inc, 620, 240) || rxFuelMapaSVG(inc, 680, 260);
     return '<section class="rx-inc-hoja">' +
         '<div class="rx-inc-top"><div class="rx-inc-marca">Rondo \u00b7 Combustible</div><div class="rx-inc-num">' + num + '</div></div>' +
         '<h2 class="rx-inc-tit">' + esc(inc.eco || 'Unidad') + ' \u00b7 ' + esc(ver) + '</h2>' +

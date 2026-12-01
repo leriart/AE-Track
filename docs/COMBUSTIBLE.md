@@ -93,10 +93,11 @@ Cada incidencia del informe puede salir en su **propia hoja A4**, con:
   coordenadas y fuente**.
 - Una **grafica del nivel** con las tres zonas sombreadas (**antes, durante la
   perdida y despues**), marcas de inicio y fin, litros y horas.
-- Un **croquis con la traza** de la unidad y el punto rojo de la incidencia,
-  con escala y coordenadas. Es SVG: se dibuja siempre, tambien al imprimir. En
-  el pie quedan los enlaces a OpenStreetMap y Google Maps. El correo usa un
-  mapa de calles estatico (en espanol) para los clientes que no dibujan SVG.
+- Un **mapa de calles** (OpenStreetMap) con la traza de la unidad y el punto
+  rojo de la incidencia. Si los tiles no cargan, cae a un croquis SVG con la
+  traza, la escala y las coordenadas; en el pie quedan los enlaces a
+  OpenStreetMap y Google Maps. El correo usa un mapa estatico (en espanol)
+  para los clientes que no dibujan SVG.
 
 El boton **Incidencias** del informe abre las hojas en pantalla y el **PDF**
 las agrega al final, una por pagina. No hay tope practico: 200 incidencias son
