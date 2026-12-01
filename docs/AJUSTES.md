@@ -109,7 +109,7 @@ Total: **107 claves**.
 | `geocercaDetenidoMin` | number | `5` | minutos detenido dentro de geocerca para alertar |
 | `geocercaEstableSeg` | number | `15` | v6.0.2: segundos que debe sostenerse un cambio de geocerca antes de avisar ENTER/EXIT. Evita el parpadeo de avisos cuando el GPS oscila en el borde de una geocerca. |
 | `geoAlertas` | object | `{ porZona: Object.freeze({}), alcance: 'vigiladas', severidad: 'medio', disparo: 'paso', minMin: 2, motorMin: 1… }` | al detenerse o al detenerse con el motor apagado. porZona: nombre de la geocerca -> ajustes; reglas.geoAlerta es el interruptor maestro de todas ellas. |
-| `combustible` | object | `{ on: false, litrosMin: 3, ventanaMin: 2, ritmoMax: 60, radioM: 30, reversionMin: 5, llenadoMin: 30, fugaRitmo:… }` | Apagada por defecto; se prueba en tests/combustible.test.js y la usan el informe de combustible y su validacion. Los valores son los del algoritmo puro (COMB_DEF): ajustarlos cambia el umbral de descarte. |
+| `combustible` | object | `{ on: false, litrosMin: 3, ventanaMin: 2, ritmoMax: 60, radioM: 30, reversionMin: 5, llenadoMin: 30, fugaRitmo:… }` | ver docs/COMBUSTIBLE.md. Apagada por defecto: se enciende en Ajustes > Reglas > Combustible en vivo. Los tunables del informe son los de COMB_DEF; los del vivo, los de COMB_VIVO_DEF. |
 | `desvioMunicipio` | boolean | `true` | v5.15: tolerancia de desvio por municipio. Mientras la unidad siga DENTRO de un municipio por el que pasa su ruta (o una de sus paradas), el desvio no se marca hasta desvioMunicipioM metros. |
 | `desvioMunicipioM` | number | `3000` |  |
 | `paradaLlegadaM` | number | `150` | v5.15: radio (m) para considerar "llego" a cada parada del plan. |

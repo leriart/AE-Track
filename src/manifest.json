@@ -243,6 +243,10 @@
     {
       "file": "60-velocidad-promedio.js",
       "chunk": "ui"
+    },
+    {
+      "file": "61-combustible-vivo.js",
+      "chunk": "ui"
     }
   ]
 }

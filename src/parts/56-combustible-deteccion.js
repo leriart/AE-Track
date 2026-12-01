@@ -546,4 +546,501 @@ function combResumen(eventos) {
     }
     return out;
 }
+// ===================== V8.15: CALIBRACION Y DETECCION EN VIVO =====================
+// El historial de Wialon trae el valor CRUDO del sensor (tipicamente 0..4095 de
+// un ADC de 12 bits). Los litros salen de la tabla de calibracion del sensor
+// (`tbl`, o el texto "raw:litros:..." que algunas instalaciones guardan en la
+// descripcion). El detector antiguo comparaba crudos contra umbrales en litros:
+// con un ADC, 10 "litros" eran 10 cuentas y cualquier ruido parecia una
+// descarga. Aqui se calibra antes de decidir.
+//
+// La deteccion en vivo busca un ESCALON de nivel: la unidad parada, una meseta
+// estable, una caida rapida y otra meseta estable mas abajo. Eso es lo que
+// distingue un robo de la trepidacion del combustible (oscila y vuelve), del
+// consumo (baja despacio y con la unidad en marcha) y del sensor que pierde
+// senal (cae a 0 y luego reaparece).
+const COMB_VIVO_DEF = Object.freeze({
+    litrosMin: 25,      // caida minima (L) para hablar de descarga
+    ruidoK: 6,          // umbral = max(litrosMin, ruidoK * sigma del sensor)
+    antMin: 30,         // minutos de meseta estable antes del escalon
+    postMin: 15,        // minutos de meseta estable despues (confirmacion)
+    estabL: 3,          // desviacion maxima (L) dentro de una meseta
+    velMax: 3,          // km/h: por encima, la unidad se movia
+    paso: 60,           // segundos por balde de la serie
+    suaveLado: 4,       // baldes a cada lado del suavizado (mediana)
+    recuperaMin: 120,   // si el nivel vuelve antes, no fue una perdida
+    repostajeL: 15,     // subida (L) que delata un repostaje cercano
+    capacidadL: 900,    // tope de cordura para una flota de tractocamiones
+    fusionMin: 30,      // dos escalones a menos de N min son el mismo evento
+    puntajeMin: 4       // puntaje minimo para avisar
+});
+const COMB_VIVO_TXT = Object.freeze({
+    robo: 'Descarga no autorizada',
+    sensor: 'Fallo del sensor',
+    rebote: 'Rebote del nivel',
+    consumo: 'Consumo en marcha',
+    repostaje: 'Repostaje cercano',
+    tanque: 'Un solo tanque',
+    ruido: 'Ruido'
+});
+function combVivoOpts(opts) {
+    const o = opts || {};
+    const out = {};
+    Object.keys(COMB_VIVO_DEF).forEach((k) => { out[k] = (o[k] == null) ? COMB_VIVO_DEF[k] : combNum(o[k], COMB_VIVO_DEF[k]); });
+    return out;
+}
+// Normalizador local: el bloque de combustible se prueba aislado del resto del
+// script, asi que no puede depender de `norm`.
+function combNorm(v) {
+    return String(v == null ? '' : v).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+}
+// Pares "crudo:litros" de un texto de calibracion. Se usa cuando el sensor no
+// trae `tbl` pero la descripcion guarda la tabla ("tanque izq|1:0:70:5:...").
+function combParesTexto(txt) {
+    const nums = String(txt == null ? '' : txt).match(/-?\d+(?:[.,]\d+)?/g) || [];
+    const out = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+        const x = combNum(nums[i], NaN), y = combNum(nums[i + 1], NaN);
+        if (isFinite(x) && isFinite(y)) out.push([x, y]);
+    }
+    return out;
+}
+// Tabla de calibracion de un sensor: pares [crudo, litros] ordenados y
+// crecientes. Prioriza `tbl` (la usa la plataforma) y cae a la descripcion.
+function combTablaSensor(s) {
+    if (!s || typeof s !== 'object') return [];
+    let pts = [];
+    const tbl = s.tbl;
+    if (Array.isArray(tbl)) {
+        for (const seg of tbl) {
+            if (!seg || typeof seg !== 'object') continue;
+            const x = combNumOrNull(seg.x), a = combNumOrNull(seg.a), b = combNumOrNull(seg.b);
+            if (x == null) continue;
+            if (a == null) {
+                const y = combNumOrNull(seg.y);
+                if (y != null) pts.push([x, y]);
+                continue;
+            }
+            pts.push([x, a * x + (b || 0)]);
+        }
+    }
+    if (pts.length < 2) {
+        const d = String(s.d || '');
+        if (d.indexOf('|') >= 0) pts = combParesTexto(d.slice(d.indexOf('|') + 1));
+    }
+    if (pts.length < 2 && s.c != null) {
+        const c = s.c;
+        if (typeof c === 'object' && Array.isArray(c.tbl)) {
+            c.tbl.forEach((p) => {
+                if (Array.isArray(p) && p.length >= 2) {
+                    const x = combNumOrNull(p[0]), y = combNumOrNull(p[1]);
+                    if (x != null && y != null) pts.push([x, y]);
+                }
+            });
+        } else if (typeof c === 'string') {
+            const m = c.match(/"tbl"\s*:\s*(\[[^\]]*\])/);
+            if (m) {
+                try {
+                    const arr = JSON.parse(m[1]);
+                    if (Array.isArray(arr)) arr.forEach((p) => {
+                        if (Array.isArray(p) && p.length >= 2) {
+                            const x = combNumOrNull(p[0]), y = combNumOrNull(p[1]);
+                            if (x != null && y != null) pts.push([x, y]);
+                        }
+                    });
+                } catch (_) { /* noop */ }
+            }
+        }
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    const out = [];
+    for (const p of pts) {
+        if (!isFinite(p[0]) || !isFinite(p[1])) continue;
+        if (out.length && p[0] <= out[out.length - 1][0]) continue;
+        out.push(p);
+    }
+    return out;
+}
+// Interpola el crudo en la tabla. Fuera de rango se recorta al extremo (el
+// sensor no puede dar mas litros que su calibracion).
+function combCalibra(raw, tabla) {
+    const x = combNumOrNull(raw);
+    if (x == null) return null;
+    if (!Array.isArray(tabla) || tabla.length < 2) return x;
+    if (x <= tabla[0][0]) return tabla[0][1];
+    for (let i = 1; i < tabla.length; i++) {
+        const x0 = tabla[i - 1][0], y0 = tabla[i - 1][1];
+        const x1 = tabla[i][0], y1 = tabla[i][1];
+        if (x <= x1) {
+            if (x1 === x0) return y1;
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+    }
+    return tabla[tabla.length - 1][1];
+}
+// Sensores de nivel de combustible UNICOS por parametro. Varias filas del
+// catalogo pueden compartir el mismo parametro (p. ej. "DIESEL TOTAL" y
+// "SENSOR COMBUSTIBLE DER" sobre io_273): sumarlas contaria el tanque dos
+// veces. Se queda la que tiene tabla de calibracion y, si empatan, la que no
+// se llama "TOTAL". Los sensores de CONSUMO, temperatura o voltaje no son
+// nivel aunque su nombre lleve la palabra "combustible".
+function combSensoresComb(sens) {
+    let s = sens;
+    if (typeof s === 'string') { try { s = JSON.parse(s); } catch (_) { s = null; } }
+    const out = {};
+    if (!s || typeof s !== 'object') return out;
+    const NO_NIVEL = /^(FUEL CONSUMPTION|CONSUMO|CONSUMPTION|TEMPERATURE|TEMP|VOLTAGE|ENGINE OPERATION|MILEAGE|RPM|PRESSURE)$/;
+    Object.keys(s).forEach((seq) => {
+        const x = s[seq];
+        if (!x || typeof x !== 'object') return;
+        const tipo = combNorm(x.t);
+        const nombre = combNorm([x.n, x.name].filter(Boolean).join(' '));
+        if (tipo && tipo !== 'FUEL LEVEL' && NO_NIVEL.test(tipo)) return;
+        const esFuel = (tipo === 'FUEL LEVEL') ||
+            ((tipo !== 'FUEL LEVEL') && /(COMBUSTIBLE|FUEL|DIESEL|GASOLINA|TANQUE)/.test(tipo + ' ' + nombre));
+        if (!esFuel) return;
+        const p = String(x.p == null ? '' : x.p).trim();
+        if (!p) return;
+        const tabla = combTablaSensor(x);
+        const cap = tabla.length ? tabla[tabla.length - 1][1] : 0;
+        const cand = {
+            n: String(x.n || x.name || p), p: p, tabla: tabla, cap: cap,
+            total: /TOTAL/.test(nombre) ? 1 : 0,
+            unidad: String(x.m || '')
+        };
+        const prev = out[p];
+        if (!prev) { out[p] = cand; return; }
+        const mejor = (cand.tabla.length > prev.tabla.length) ||
+            (cand.tabla.length === prev.tabla.length && prev.total && !cand.total);
+        if (mejor) out[p] = cand;
+    });
+    return out;
+}
+// Estado del motor a partir del catalogo (sensor tipo "engine operation") o de
+// los parametros tipicos. true = encendido, false = apagado, null = sin dato.
+function combMotorMsg(m, sens) {
+    const p = (m && (m.params || m.p)) || null;
+    if (!p || typeof p !== 'object') return (m && typeof m.eng === 'boolean') ? m.eng : null;
+    let s = sens;
+    if (typeof s === 'string') { try { s = JSON.parse(s); } catch (_) { s = null; } }
+    const leer = (v) => {
+        if (v === true || v === 1 || v === '1') return true;
+        if (v === false || v === 0 || v === '0') return false;
+        const t = combNorm(v);
+        if (t === 'ON' || t === 'ENCENDIDO' || t === 'TRUE') return true;
+        if (t === 'OFF' || t === 'APAGADO' || t === 'FALSE') return false;
+        return null;
+    };
+    if (s && typeof s === 'object') {
+        for (const k of Object.keys(s)) {
+            const x = s[k];
+            if (!x || typeof x !== 'object') continue;
+            if (combNorm(x.t) !== 'ENGINE OPERATION' && !/IGNICION|ENCENDIDO/.test(combNorm(x.n))) continue;
+            const kk = String(x.p || '');
+            if (kk && p[kk] != null) {
+                const r = leer(p[kk]);
+                if (r != null) return r;
+            }
+        }
+    }
+    for (const kk of ['io_1', 'in1', 'engine', 'ignicion']) {
+        if (p[kk] != null) {
+            const r = leer(p[kk]);
+            if (r != null) return r;
+        }
+    }
+    return (m && typeof m.eng === 'boolean') ? m.eng : null;
+}
+// Muestra normalizada de un mensaje con TODOS los tanques calibrados. `nivel`
+// es el total del vehiculo (suma de tanques unicos), que es lo que la
+// plataforma muestra como *TOTAL*. `sensores` es opcional: si el llamador ya
+// calculo combSensoresComb (el vigilante lo hace una vez por unidad), se pasa
+// para no reconstruir la tabla de calibracion en cada mensaje.
+function combNivelMsg(m, sens, sensores) {
+    if (!m || !m.pos) return null;
+    const t = Number(m.t) || 0;
+    if (!t) return null;
+    const p = m.params || m.p || {};
+    const map = (sensores && typeof sensores === 'object') ? sensores : combSensoresComb(sens);
+    const tanques = {};
+    let total = null;
+    Object.keys(map).forEach((k) => {
+        if (p[k] == null) return;
+        const v = combCalibra(p[k], map[k].tabla);
+        if (v == null) return;
+        tanques[k] = v;
+        total = (total == null ? 0 : total) + v;
+    });
+    if (total == null) return null;
+    return {
+        t: t,
+        lat: (m.pos.y != null && isFinite(+m.pos.y)) ? +m.pos.y : null,
+        lon: (m.pos.x != null && isFinite(+m.pos.x)) ? +m.pos.x : null,
+        s: Number(m.pos.s) || 0,
+        nivel: total, tanques: tanques,
+        motor: combMotorMsg(m, sens)
+    };
+}
+// ── Serie por minuto ─────────────────────────────────────────────────────────
+// Baldes de `paso` segundos con la MEDIANA de las muestras. La mediana absorbe
+// el pico de una sola muestra sin desplazar un escalon real.
+function combMinuto(muestras, paso) {
+    const p = Math.max(10, combNum(paso, 60));
+    const grupos = {};
+    for (const m of (muestras || [])) {
+        if (!m || !isFinite(Number(m.t))) continue;
+        const n = combNumOrNull(m.nivel != null ? m.nivel : (m.fuel != null ? m.fuel : m.value));
+        if (n == null) continue;
+        const t = Number(m.t);
+        const b = t - (t % p);
+        const g = grupos[b] || (grupos[b] = { nivel: [], s: 0, motor: null, lat: null, lon: null, tanques: {} });
+        g.nivel.push(n);
+        if (m.s != null) g.s = Math.max(g.s, combNum(m.s));
+        if (m.motor === true || m.motor === false) g.motor = m.motor;
+        if (m.lat != null) g.lat = combNum(m.lat);
+        if (m.lon != null) g.lon = combNum(m.lon);
+        if (m.tanques && typeof m.tanques === 'object') {
+            Object.keys(m.tanques).forEach((k) => {
+                const v = combNumOrNull(m.tanques[k]);
+                if (v == null) return;
+                (g.tanques[k] || (g.tanques[k] = [])).push(v);
+            });
+        }
+    }
+    const out = [];
+    Object.keys(grupos).map(Number).sort((a, b) => a - b).forEach((t) => {
+        const g = grupos[t];
+        const tanques = {};
+        Object.keys(g.tanques).forEach((k) => { const v = combMediana(g.tanques[k]); if (v != null) tanques[k] = v; });
+        out.push({ t: t, nivel: combMediana(g.nivel), s: g.s, motor: g.motor, lat: g.lat, lon: g.lon, tanques: tanques });
+    });
+    return out;
+}
+// Mediana movil centrada: quita el diente de sierra del sensor sin retrasar el
+// escalon mas de `lado` baldes.
+function combSuave(serie, lado) {
+    const l = Math.max(0, combNum(lado, 4));
+    const out = [];
+    for (let i = 0; i < serie.length; i++) {
+        const win = [];
+        for (let j = Math.max(0, i - l); j <= Math.min(serie.length - 1, i + l); j++) win.push(serie[j].nivel);
+        out.push(Object.assign({}, serie[i], { nivel: combMediana(win) }));
+    }
+    return out;
+}
+// Ruido del sensor: MAD del residuo contra la mediana de una ventana amplia.
+// sigma = 1.4826 * MAD (equivalente gaussiano robusto).
+function combRuidoSerie(serie, ventana) {
+    const v = Math.max(3, combNum(ventana, 15));
+    const res = [];
+    for (let i = 0; i < serie.length; i++) {
+        const win = [];
+        for (let j = Math.max(0, i - v); j <= Math.min(serie.length - 1, i + v); j++) win.push(serie[j].nivel);
+        if (win.length < 5) continue;
+        res.push(serie[i].nivel - combMediana(win));
+    }
+    const m = combMAD(res);
+    return { sigma: m.sigma, mad: m.mad, n: res.length };
+}
+// Escalones de nivel. Para cada balde compara la meseta de antes con la de
+// despues y solo acepta el cambio si: la unidad estaba parada, las dos mesetas
+// son estables, la caida supera el ruido del sensor y no hay un repostaje
+// inmediatamente anterior. Devuelve eventos crudos con su evidencia.
+function combPasos(muestras, opts) {
+    const o = combVivoOpts(opts);
+    const min = combMinuto(muestras, o.paso);
+    if (min.length < 8) return [];
+    const s = combSuave(min, o.suaveLado);
+    const ruido = combRuidoSerie(s, Math.round(o.antMin / 2));
+    const umbral = Math.max(o.litrosMin, o.ruidoK * (ruido.sigma || 0));
+    const paso = o.paso;
+    const out = [];
+    const med = (arr) => combMediana(arr);
+    for (let i = 0; i < s.length; i++) {
+        const m = s[i];
+        const desde = m.t - o.antMin * 60;
+        const hasta = m.t + o.postMin * 60;
+        const antes = [], desp = [];
+        for (let j = 0; j < s.length; j++) {
+            const x = s[j];
+            if (x.t >= desde && x.t <= m.t - 2 * paso) antes.push(x);
+            if (x.t >= m.t + 2 * paso && x.t <= hasta) desp.push(x);
+        }
+        if (antes.length < 4 || desp.length < 4) continue;
+        const na = antes.map((x) => x.nivel), nd = desp.map((x) => x.nivel);
+        const a = med(na), d = med(nd);
+        if (a == null || d == null) continue;
+        const delta = a - d;
+        if (delta < umbral) continue;
+        if (combMAD(na).mad > o.estabL || combMAD(nd).mad > o.estabL) continue;
+        // Duracion del escalon: ultimo punto alto y primero bajo.
+        let tAlto = m.t, tBajo = m.t;
+        const tol = Math.max(1, o.estabL);
+        for (let j = i; j >= 0; j--) { if (s[j].nivel >= a - tol) { tAlto = s[j].t; break; } }
+        for (let j = i; j < s.length; j++) { if (s[j].nivel <= d + tol) { tBajo = s[j].t; break; } }
+        const durSeg = Math.max(paso, tBajo - tAlto);
+        // La unidad tiene que estar parada DURANTE el escalon. Mirar toda la
+        // meseta previa descartaba robos cometedos al llegar al patio: la
+        // unidad venia en marcha veinte minutos antes y el nivel ya estaba
+        // estable al aparcar.
+        let vel = 0;
+        const vDesde = tAlto - 5 * 60, vHasta = tBajo + o.postMin * 60;
+        for (const x of s) if (x.t >= vDesde && x.t <= vHasta) vel = Math.max(vel, combNum(x.s));
+        if (vel > o.velMax) continue;
+        // Recuperacion: si el nivel regresa a la meseta alta, no hubo perdida.
+        let recSeg = null;
+        for (let j = 0; j < s.length; j++) {
+            const x = s[j];
+            if (x.t <= m.t + o.postMin * 60) continue;
+            if (x.t - m.t > o.recuperaMin * 60) break;
+            if (x.nivel >= a - Math.max(3, delta * 0.15)) { recSeg = x.t - m.t; break; }
+        }
+        // Repostaje cercano por detras: una subida fuerte justo antes del
+        // escalon explica la caida (espuma que se asienta) y resta firmeza.
+        let repuestoCerca = false;
+        for (let j = 1; j < s.length; j++) {
+            if (s[j].t > m.t) break;
+            if (s[j].t < m.t - o.antMin * 2 * 60) continue;
+            if (s[j].nivel - s[j - 1].nivel >= o.repostajeL) { repuestoCerca = true; break; }
+        }
+        // Tanques: cuanto bajo cada uno. Se miden en las mesetas "core" (desde
+        // el ultimo punto alto hasta 30 min antes, y desde el primer punto bajo
+        // hasta 15 min despues), no en ventanas que puedan solaparse con el
+        // escalon: si no, un tanque que deja de venir se colaba como "baja 0".
+        const antesT = s.filter((x) => x.t >= tAlto - o.antMin * 60 && x.t <= tAlto - paso);
+        const despT = s.filter((x) => x.t >= tBajo + paso && x.t <= tBajo + o.postMin * 60);
+        const antesTanque = antesT.length >= 2 ? antesT : antes;
+        const despTanque = despT.length >= 2 ? despT : desp;
+        const tanques = {};
+        const claves = {};
+        antesTanque.concat(despTanque).forEach((x) => Object.keys(x.tanques || {}).forEach((k) => { claves[k] = 1; }));
+        Object.keys(claves).forEach((k) => {
+            const va = antesTanque.map((x) => (x.tanques || {})[k]).filter((v) => v != null);
+            const vd = despTanque.map((x) => (x.tanques || {})[k]).filter((v) => v != null);
+            if (va.length < 2 || vd.length < 2) return;
+            tanques[k] = med(va) - med(vd);
+        });
+        // Un tanque que DESAPARECE de los mensajes (no cae a 0: deja de venir)
+        // parte el total en dos y parece una descarga. Se marca para que la
+        // clasificacion no lo deje pasar como firme.
+        const tanquesCambian = (Object.keys(tanques).length < Object.keys(claves).length);
+        const nTanques = Object.keys(tanques).length;
+        let tanquesOk = true;
+        if (nTanques >= 2) {
+            let suma = 0, mayor = 0;
+            Object.keys(tanques).forEach((k) => { suma += Math.abs(tanques[k]); mayor = Math.max(mayor, Math.abs(tanques[k])); });
+            tanquesOk = suma > 0 && (mayor / suma) <= 0.8;
+        }
+        out.push({
+            t: tAlto, tFin: tBajo, tAlto: tAlto, tBajo: tBajo, durSeg: durSeg,
+            delta: delta, nivelAntes: a, nivelDespues: d,
+            velMax: vel, motor: m.motor, lat: m.lat, lon: m.lon,
+            umbral: umbral, ruido: ruido.sigma || 0,
+            estabAntes: combMAD(na).mad, estabDespues: combMAD(nd).mad,
+            recSeg: recSeg, repuestoCerca: repuestoCerca,
+            tanques: tanques, nTanques: nTanques, tanquesOk: tanquesOk,
+            tanquesCambian: tanquesCambian,
+            capacidad: o.capacidadL
+        });
+    }
+    // Fusiona escalones contiguos (una descarga que el sensor entrega en dos
+    // tramos es UN evento).
+    const fin = [];
+    for (const e of out) {
+        const last = fin[fin.length - 1];
+        if (last && e.t - last.t <= o.fusionMin * 60) {
+            if (e.delta > last.delta) fin[fin.length - 1] = e;
+            else { last.tBajo = Math.max(last.tBajo, e.tBajo); last.durSeg = last.tBajo - last.tAlto; }
+            continue;
+        }
+        fin.push(e);
+    }
+    return fin;
+}
+// Clasificacion de un escalon: descarta sensores perdidos, rebotes, consumo y
+// repostajes, y deja como "firme" solo la descarga sin salvedades.
+function combClasificaPaso(ev, opts) {
+    const o = combVivoOpts(opts);
+    const e = ev || {};
+    const delta = combNum(e.delta);
+    const cap = combNum(e.capacidad, o.capacidadL);
+    const sal = [];
+    if (delta > cap * 1.05) sal.push('delta_imposible');
+    if (e.nivelDespues != null && combNum(e.nivelDespues) <= Math.max(1, cap * 0.01)) sal.push('sensor_perdido');
+    if (e.tanquesCambian) sal.push('sensor_perdido');
+    if (e.tanquesOk === false) sal.push('tanque_unico');
+    if (e.recSeg != null) sal.push('recupera');
+    if (e.repuestoCerca) sal.push('repostaje_cerca');
+    if (combNum(e.velMax) > o.velMax) sal.push('movimiento');
+    if (delta < combNum(e.umbral, o.litrosMin)) sal.push('delta_bajo');
+    let veredicto = 'robo';
+    const firme = sal.length === 0;
+    if (sal.indexOf('sensor_perdido') >= 0 || sal.indexOf('delta_imposible') >= 0) veredicto = 'sensor';
+    else if (sal.indexOf('recupera') >= 0) veredicto = 'rebote';
+    else if (sal.indexOf('movimiento') >= 0) veredicto = 'consumo';
+    else if (sal.indexOf('repostaje_cerca') >= 0) veredicto = 'repostaje';
+    else if (sal.indexOf('tanque_unico') >= 0) veredicto = 'tanque';
+    else if (sal.indexOf('delta_bajo') >= 0) veredicto = 'ruido';
+    return { veredicto: veredicto, firme: firme, candidato: delta >= combNum(e.umbral, o.litrosMin), salvedades: sal };
+}
+// Puntaje de confianza 0-7: volumen, estabilidad de las mesetas, acuerdo entre
+// tanques y contexto (motor apagado, horario nocturno).
+function combPuntajePaso(ev, opts) {
+    const e = ev || {};
+    const delta = combNum(e.delta);
+    const vol = (delta >= 150) ? 3 : ((delta >= 80) ? 2 : ((delta >= 40) ? 1 : 0));
+    const estab = (combNum(e.estabAntes) <= 1.5 && combNum(e.estabDespues) <= 1.5) ? 2 : 1;
+    let tanques;
+    if (combNum(e.nTanques) >= 2) tanques = e.tanquesOk ? 2 : 0;
+    else tanques = 1;
+    let hora = 12;
+    try { hora = new Date((combNum(e.t) || 0) * 1000).getHours(); } catch (_) { /* noop */ }
+    const nocturno = (hora >= 20 || hora < 6) ? 1 : 0;
+    const apagado = (e.motor === false) ? 1 : 0;
+    const total = vol + estab + tanques + nocturno + apagado;
+    return {
+        puntaje: total, max: 7,
+        nivel: (total >= 5) ? 'Alta' : ((total >= 3) ? 'Media' : 'Baja'),
+        componentes: { volumen: vol, estabilidad: estab, tanques: tanques, nocturno: nocturno, apagado: apagado }
+    };
+}
+// Texto de la alerta: litros, tiempo que duro el escalon, tanques afectados,
+// motor y puntaje. Es lo que viaja al toast, la voz y el historial.
+function combTextoPaso(ev, cls, score) {
+    const e = ev || {};
+    const litros = Math.round(combNum(e.delta) * 10) / 10;
+    const min = Math.max(1, Math.round(combNum(e.durSeg) / 60));
+    const partes = [];
+    partes.push(litros + ' L en ' + min + ' min');
+    if (e.nivelAntes != null && e.nivelDespues != null) {
+        partes.push(Math.round(combNum(e.nivelAntes)) + ' -> ' + Math.round(combNum(e.nivelDespues)) + ' L');
+    }
+    const tk = Object.keys(e.tanques || {});
+    if (tk.length >= 2) {
+        partes.push('tanques: ' + tk.map((k) => Math.round(combNum(e.tanques[k])) + ' L').join(' + '));
+    }
+    partes.push(e.motor === false ? 'motor apagado' : (e.motor === true ? 'motor encendido' : 'motor sin dato'));
+    if (score) partes.push('confianza ' + score.puntaje + '/' + score.max);
+    return {
+        titulo: 'Robo de combustible: ' + (cls && cls.firme ? 'confirmado' : (COMB_VIVO_TXT[(cls || {}).veredicto] || 'revisar')),
+        detalle: partes.join('; ')
+    };
+}
+// Pipeline de la alerta en vivo: escalones -> clasificacion -> puntaje. Devuelve
+// solo los eventos que superan el umbral de aviso, ordenados del mas nuevo al
+// mas viejo.
+function combDetectaVivo(muestras, opts) {
+    const o = combVivoOpts(opts);
+    const evs = combPasos(muestras, o);
+    const out = [];
+    for (const e of evs) {
+        const cls = combClasificaPaso(e, o);
+        const score = combPuntajePaso(e, o);
+        if (!cls.candidato) continue;
+        if (score.puntaje < o.puntajeMin) continue;
+        out.push(Object.assign({}, e, cls, score, combTextoPaso(e, cls, score)));
+    }
+    out.sort((a, b) => b.t - a.t);
+    return out;
+}
 /* === END: combustible === */

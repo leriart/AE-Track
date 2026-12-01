@@ -564,6 +564,22 @@
             '</div>' +
             '<p style="font-size:11px;color:var(--rondo-fg-dim);margin:0 0 6px">Este es el interruptor general. Cada geocerca se vigila por separado (a quien, ' +
             'gravedad y si dispara al pasar, al detenerse o al detenerse con el motor apagado) desde la <b>campana</b> de su tarjeta en <b>Zonas &gt; Geocercas</b>.</p>' +
+            '<h4>Combustible en vivo</h4>' +
+            '<p style="font-size:11.5px;color:var(--rondo-fg-dim);margin:0 0 6px">Vigila el nivel de combustible y avisa cuando detecta un escalon sostenido con la unidad parada. ' +
+            'Espera la confirmacion para no confundir el oleaje del tanque con un robo. Requiere que el sensor de nivel este calibrado en litros.</p>' +
+            '<div class="row-grid">' +
+            checkRow('c-comb-on', 'Vigilar combustible (robo)') +
+            '<label>Alcance <select id="c-comb-alcance">' +
+            '<option value="vigiladas">Unidades vigiladas</option>' +
+            '<option value="flota">Toda la flota</option>' +
+            '</select></label>' +
+            numRow('c-comb-litros', 'Ca\u00edda m\u00ednima (L)') +
+            numRow('c-comb-post', 'Confirmaci\u00f3n (min)') +
+            numRow('c-comb-seg', 'Consultar cada (s)') +
+            numRow('c-comb-lote', 'Unidades por ciclo (flota)') +
+            numRow('c-comb-puntaje', 'Confianza m\u00ednima (0-7)') +
+            '</div>' +
+            '<p id="c-comb-estado" style="font-size:11.5px;color:var(--rondo-fg-dim);margin:6px 0 0"></p>' +
             '<h4>Zonas de riesgo</h4>' +
             '<label>URL del CSV / JSON <span style="color:var(--rondo-fg-dim);font-size:11px">(opcional; se consulta en cada arranque; el repo no incluye datos)</span>' +
             '<input type="text" id="c-riesgo-url" style="width:100%;margin-top:4px" placeholder="pega la URL aqu\u00ed (https://...)">' +

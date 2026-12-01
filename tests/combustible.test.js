@@ -30,7 +30,10 @@ const code = stubs + '\n' + src.slice(ini, fin) +
     'combBandaRuido,combMeseta,combLimpiaSerie,combReversion,combEstablePost,combCaidas,' +
     'combEntorno,combLlenadoCerca,combDistancia,combConvergencia,combPuntosVolumen,' +
     'combPuntosRecurrencia,combPuntosConvergencia,combPuntaje,combClasifica,combEvaluaEvento,' +
-    'combDetecta,combAgregaPuntos,combCSV,combResumen};';
+    'combDetecta,combAgregaPuntos,combCSV,combResumen,' +
+    'combVivoOpts,combTablaSensor,combCalibra,combParesTexto,combSensoresComb,combMotorMsg,' +
+    'combNivelMsg,combMinuto,combSuave,combRuidoSerie,combPasos,combClasificaPaso,' +
+    'combPuntajePaso,combTextoPaso,combDetectaVivo};';
 const mod = new Function(code)();
 
 let fallos = 0;
@@ -218,6 +221,126 @@ ok('resumen: conteo por veredicto', res.porVeredicto.error_sensor.eventos === 1 
 ok('resumen: firme 1', res.firme === 1 && res.candidato === 2);
 ok('resumen: suma litros', Math.abs(res.litros - 49.099144) < 0.01);
 ok('resumen: todas las categorias presentes', mod.COMB_VEREDICTOS.every((v) => res.porVeredicto[v] != null));
+
+// ── V8.15: calibracion del sensor (crudo -> litros) ──────────────────────────
+const sensCal = {
+    '1': { id: 7, n: 'DIESEL TOTAL', t: 'fuel level', p: 'io_273', m: 'l',
+        tbl: [{ x: 0, a: 0.05, b: 0 }, { x: 100, a: 0.05, b: 0 }, { x: 200, a: 0.05, b: 0 }] },
+    '2': { id: 8, n: 'SENSOR COMBUSTIBLE DER', t: 'fuel level', p: 'io_273', m: 'l',
+        tbl: [{ x: 0, a: 0.05, b: 0 }, { x: 100, a: 0.05, b: 0 }, { x: 200, a: 0.05, b: 0 }] },
+    '3': { id: 9, n: 'SENSOR COMBUSTIBLE IZQ', t: 'fuel level', p: 'io_270', m: 'l', d: 'tanque izq|0:0:100:50:200:100' },
+    '4': { id: 10, n: 'SENSOR DE IGNICION', t: 'engine operation', p: 'io_1' }
+};
+const sensMap = mod.combSensoresComb(sensCal);
+ok('sensores: deduplica el mismo parametro', Object.keys(sensMap).length === 2, JSON.stringify(Object.keys(sensMap)));
+ok('sensores: prefiere el que no se llama TOTAL', sensMap.io_273 && sensMap.io_273.n === 'SENSOR COMBUSTIBLE DER');
+ok('sensores: tabla desde tbl', sensMap.io_273.tabla.length === 3 && Math.abs(sensMap.io_273.tabla[2][1] - 10) < 1e-9);
+ok('sensores: tabla desde la descripcion', sensMap.io_270.tabla.length === 3 && sensMap.io_270.tabla[1][1] === 50);
+const sensConsumo = {
+    '1': { n: 'CONSUMO COMBUSTIBLE', t: 'fuel consumption', p: 'io_9' },
+    '2': { n: 'TEMPERATURA MOTOR', t: 'temperature', p: 'io_8' },
+    '3': { n: 'NIVEL IZQ', t: 'fuel level', p: 'io_270', tbl: [{ x: 0, a: 1, b: 0 }] }
+};
+ok('sensores: ignora consumo y temperatura', Object.keys(mod.combSensoresComb(sensConsumo)).length === 1,
+    JSON.stringify(Object.keys(mod.combSensoresComb(sensConsumo))));
+ok('calibra: interpola a la mitad', Math.abs(mod.combCalibra(50, sensMap.io_273.tabla) - 2.5) < 1e-9);
+ok('calibra: recorta por debajo', mod.combCalibra(-10, sensMap.io_273.tabla) === 0);
+ok('calibra: recorta por arriba', Math.abs(mod.combCalibra(9999, sensMap.io_273.tabla) - 10) < 1e-9);
+ok('calibra: sin tabla devuelve el crudo', mod.combCalibra(37, []) === 37);
+ok('calibra: nulo no inventa', mod.combCalibra(null, sensMap.io_270.tabla) === null);
+const msgCal = mod.combNivelMsg({
+    t: 1000, pos: { y: 20.5, x: -102.5, s: 0 },
+    p: { io_273: 100, io_270: 200, io_1: 1 }
+}, sensCal);
+ok('nivel: suma los dos tanques calibrados', msgCal && Math.abs(msgCal.nivel - 105) < 1e-9, msgCal && msgCal.nivel);
+ok('nivel: guarda el detalle por tanque', msgCal && Math.abs(msgCal.tanques.io_273 - 5) < 1e-9 && Math.abs(msgCal.tanques.io_270 - 100) < 1e-9);
+ok('nivel: motor desde el catalogo', msgCal && msgCal.motor === true);
+ok('nivel: sin posicion no hay muestra', mod.combNivelMsg({ t: 1, p: { io_273: 10 } }, sensCal) === null);
+const msgPre = mod.combNivelMsg({ t: 1000, pos: { y: 20.5, x: -102.5, s: 0 }, p: { io_273: 100, io_270: 200 } }, sensCal, sensMap);
+ok('nivel: acepta el catalogo ya normalizado', msgPre && Math.abs(msgPre.nivel - 105) < 1e-9);
+
+// ── V8.15: deteccion de escalones (vivo) ─────────────────────────────────────
+// Genera una serie sintetica por minuto. `cambio(i)` devuelve el nivel de ese
+// minuto; `opts.s` velocidad, `opts.motor` estado, `opts.tanques` reparto.
+function serieViva(minutos, nivel, opts) {
+    const o = opts || {};
+    const out = [];
+    const t0 = 1790000000;
+    for (let i = 0; i < minutos; i++) {
+        const n = nivel(i);
+        const tanques = {};
+        if (o.dosTanques) { tanques.a = n / 2; tanques.b = n / 2; }
+        else tanques.a = n;
+        out.push({
+            t: t0 + i * 60, nivel: n, tanques: tanques,
+            s: (o.s == null ? 0 : o.s), motor: (o.motor === undefined ? false : o.motor),
+            lat: 20.5, lon: -102.5
+        });
+    }
+    return out;
+}
+const robo = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), { dosTanques: true });
+const evRobo = mod.combDetectaVivo(robo);
+ok('vivo: detecta el escalon de 60 L', evRobo.length === 1 && Math.abs(evRobo[0].delta - 60) < 1, JSON.stringify(evRobo.map((e) => e.delta)));
+ok('vivo: lo marca firme y robo', evRobo.length === 1 && evRobo[0].firme && evRobo[0].veredicto === 'robo');
+ok('vivo: los dos tanques bajan juntos', evRobo.length === 1 && evRobo[0].tanquesOk && Math.abs(evRobo[0].tanques.a - 30) < 1);
+ok('vivo: puntaje alto con motor apagado', evRobo.length === 1 && evRobo[0].puntaje >= 5, evRobo[0] && evRobo[0].puntaje);
+ok('vivo: texto con litros y nivel', evRobo.length === 1 && /60/.test(evRobo[0].detalle) && /400/.test(evRobo[0].detalle));
+
+const perdido = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 100 : 0)), { dosTanques: true });
+const evPerd = mod.combDetectaVivo(perdido);
+ok('vivo: sensor a cero se descarta', evPerd.length === 1 && evPerd[0].veredicto === 'sensor' && !evPerd[0].firme);
+ok('vivo: sensor perdido queda en salvedades', evPerd.length === 1 && evPerd[0].salvedades.indexOf('sensor_perdido') >= 0);
+
+const rebote = serieViva(140, (i) => {
+    if (i < 60) return 400;
+    if (i < 64) return 400 - (i - 59) * 15;
+    if (i < 75) return 340;
+    return 400;
+}, { dosTanques: true });
+const evReb = mod.combDetectaVivo(rebote);
+ok('vivo: si el nivel vuelve, es rebote', evReb.length === 1 && evReb[0].veredicto === 'rebote' && !evReb[0].firme);
+ok('vivo: el rebote deja marca de recuperacion', evReb.length === 1 && evReb[0].salvedades.indexOf('recupera') >= 0);
+
+const enMarcha = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), { dosTanques: true, s: 80 });
+const evMar = mod.combDetectaVivo(enMarcha);
+ok('vivo: en marcha no dispara (consumo)', evMar.length === 0, JSON.stringify(evMar.map((e) => e.veredicto)));
+const clsMar = mod.combClasificaPaso({ delta: 60, umbral: 25, velMax: 80, nTanques: 2, tanquesOk: true, nivelDespues: 340, capacidad: 900 }, {});
+ok('clasifica: el movimiento se marca como consumo', clsMar.veredicto === 'consumo' && clsMar.salvedades.indexOf('movimiento') >= 0);
+
+const unTanque = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), {});
+unTanque.forEach((m) => { m.tanques = { a: (m.nivel === 400 ? 400 : m.nivel), b: 200 }; });
+const evUnT = mod.combDetectaVivo(unTanque);
+ok('vivo: un solo tanque no es firme', evUnT.length === 1 && !evUnT[0].firme && evUnT[0].salvedades.indexOf('tanque_unico') >= 0);
+
+// Un tanque que deja de venir en los mensajes parte el total y parece una
+// descarga: tiene que quedar como fallo de sensor.
+const tanqueDesaparece = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), { dosTanques: true });
+tanqueDesaparece.forEach((m) => { if (m.nivel < 400) m.tanques = { a: m.nivel - 170 }; });
+const evDesp = mod.combDetectaVivo(tanqueDesaparece);
+ok('vivo: un tanque que desaparece es fallo de sensor', evDesp.length === 1 && !evDesp[0].firme &&
+    evDesp[0].salvedades.indexOf('sensor_perdido') >= 0, JSON.stringify(evDesp.map((e) => e.salvedades)));
+
+const conRepostaje = serieViva(160, (i) => {
+    if (i < 40) return 400;
+    if (i < 45) return 430;
+    if (i < 100) return 430;
+    if (i < 104) return 430 - (i - 99) * 15;
+    return 370;
+}, { dosTanques: true });
+const evRep = mod.combDetectaVivo(conRepostaje);
+ok('vivo: repostaje cercano resta firmeza', evRep.length >= 1 && !evRep.some((e) => e.firme));
+
+const ruidoVivo = serieViva(140, (i) => 400 + ((i % 4 === 0) ? 12 : (i % 4 === 2 ? -12 : 0)), { dosTanques: true });
+ok('vivo: la oscilacion del sensor no genera eventos', mod.combDetectaVivo(ruidoVivo).length === 0);
+
+const pozo = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), { dosTanques: true });
+ok('vivo: umbral de puntaje configurable', mod.combDetectaVivo(pozo, { puntajeMin: 8 }).length === 0);
+const clsPaso = mod.combClasificaPaso(evRobo[0] || {}, {});
+ok('clasifica: firme sin salvedades', clsPaso.firme && clsPaso.salvedades.length === 0);
+const scorePaso = mod.combPuntajePaso({ delta: 120, estabAntes: 0.5, estabDespues: 0.5, nTanques: 2, tanquesOk: true, motor: false, t: 1790000000 }, {});
+ok('puntaje: tope 7', scorePaso.puntaje <= 7 && scorePaso.max === 7);
+ok('puntaje: nivel Alta con evidencia completa', scorePaso.nivel === 'Alta');
 
 console.log(fallos ? ('\n' + fallos + ' fallo(s)') : '\nTodos los tests pasaron');
 process.exit(fallos ? 1 : 0);

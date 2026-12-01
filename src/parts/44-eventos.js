@@ -753,6 +753,25 @@
             // v6.12: la alerta de geocercas se configura en Zonas; aqui solo
             // el interruptor, para poder apagarla sin ir a la pestana.
             const cRGeoAl = byId('c-r-geo-alerta'); if (cRGeoAl) cRGeoAl.checked = !!APP.config.reglas.geoAlerta;
+            // v8.15: combustible en vivo.
+            const comb = APP.config.combustible || DEFAULTS.combustible;
+            const cCombOn = byId('c-comb-on'); if (cCombOn) cCombOn.checked = !!comb.on;
+            const cCombAlc = byId('c-comb-alcance'); if (cCombAlc) cCombAlc.value = comb.alcance || 'vigiladas';
+            const cCombLit = byId('c-comb-litros'); if (cCombLit) cCombLit.value = comb.litrosVivo;
+            const cCombPost = byId('c-comb-post'); if (cCombPost) cCombPost.value = comb.postMin;
+            const cCombSeg = byId('c-comb-seg'); if (cCombSeg) cCombSeg.value = comb.seg;
+            const cCombLote = byId('c-comb-lote'); if (cCombLote) cCombLote.value = comb.lote;
+            const cCombPunt = byId('c-comb-puntaje'); if (cCombPunt) cCombPunt.value = comb.puntajeMin;
+            const cCombEst = byId('c-comb-estado');
+            if (cCombEst) {
+                try {
+                    const rz = combVivoResumen();
+                    cCombEst.textContent = rz.activo
+                        ? ('Vigilando ' + rz.unidades + ' unidad(es) \u00b7 alcance ' + rz.alcance + ' \u00b7 cada ' + rz.seg + ' s' +
+                           (rz.ultimo ? (' \u00b7 \u00faltimo aviso: ' + rz.ultimo.eco + ' ' + rz.ultimo.litros + ' L') : ''))
+                        : 'Apagado. Al activarlo se vigila el nivel con el sensor calibrado.';
+                } catch (_) { cCombEst.textContent = ''; }
+            }
             g('c-r-des').checked = !!APP.config.reglas.destino;
             g('c-r-dis').checked = !!APP.config.reglas.desconexion;
             g('c-r-vel').checked = !!APP.config.reglas.velocidad;
@@ -1116,6 +1135,25 @@
             cf.panelAncho = clamp(isoNum(g('c-panel-ancho').value, cf.panelAncho), 360, 900);
             cf.ocultarAlClicFuera = g('c-panel-clicfuera').checked;
             cf.confirmarCierre = g('c-confirmar-cierre').checked;
+            // v8.15: combustible en vivo. Se guarda el objeto completo para que
+            // deepMerge conserve las claves que no toca esta pantalla.
+            if (!cf.combustible || typeof cf.combustible !== 'object') {
+                cf.combustible = Object.assign({}, DEFAULTS.combustible);
+            }
+            const cCombOnEl = byId('c-comb-on');
+            if (cCombOnEl) cf.combustible.on = !!cCombOnEl.checked;
+            const cCombAlcEl = byId('c-comb-alcance');
+            if (cCombAlcEl) cf.combustible.alcance = (cCombAlcEl.value === 'flota') ? 'flota' : 'vigiladas';
+            const cCombLitEl = byId('c-comb-litros');
+            if (cCombLitEl) cf.combustible.litrosVivo = clamp(isoNum(cCombLitEl.value, cf.combustible.litrosVivo), 5, 300);
+            const cCombPostEl = byId('c-comb-post');
+            if (cCombPostEl) cf.combustible.postMin = clamp(isoNum(cCombPostEl.value, cf.combustible.postMin), 5, 120);
+            const cCombSegEl = byId('c-comb-seg');
+            if (cCombSegEl) cf.combustible.seg = clamp(isoNum(cCombSegEl.value, cf.combustible.seg), 15, 900);
+            const cCombLoteEl = byId('c-comb-lote');
+            if (cCombLoteEl) cf.combustible.lote = clamp(isoNum(cCombLoteEl.value, cf.combustible.lote), 1, 50);
+            const cCombPuntEl = byId('c-comb-puntaje');
+            if (cCombPuntEl) cf.combustible.puntajeMin = clamp(isoNum(cCombPuntEl.value, cf.combustible.puntajeMin), 0, 7);
             applyBar();
             paintVerifyButton();
             if (!cf.loadZones) APP.zonas = [];

@@ -101,5 +101,8 @@
         if (APP.timer) clearInterval(APP.timer);
         APP.timer = setInterval(refresh, APP.config.pollMs);
         restartVerificationLoop();
+        // v8.15: vigilancia de combustible en vivo (tiene su propio reloj para
+        // no competir con el refresco de flota).
+        if (typeof combVivoArranca === 'function') combVivoArranca();
     }
 

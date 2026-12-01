@@ -301,6 +301,28 @@ Notas:
 - Puedes limitar los avisos a un **horario** (por ejemplo 06:00 a 23:00).
   Tambien admite rangos que cruzan medianoche, como 22:00 a 06:00.
 
+### Combustible (robo y perdida)
+
+Rondo vigila el nivel de combustible y avisa cuando detecta una **descarga
+sostenida** con la unidad parada. No compara dos muestras: espera a que el
+nivel baje, se quede abajo y las mesetas de antes y despues sean estables. Asi
+descarta el oleaje del tanque, el consumo, los repostajes y los sensores que
+pierden senal.
+
+- **Calibracion**: el valor crudo del sensor (ADC) se convierte a litros con la
+  tabla del sensor y se suman los tanques. Sin esto, 10 "litros" eran 10
+  cuentas del ADC.
+- **Alcance**: las unidades vigiladas o toda la flota. En flota se consulta un
+  lote por ciclo (rotacion) para no saturar la API.
+- **Confirmacion**: 15 min por defecto. Un pico se recupera en segundos; una
+  descarga real se queda abajo.
+- **Aviso**: severidad critica, con litros, duracion, niveles, tanques, motor y
+  confianza 0-7. Suena, habla y queda en Avisos.
+
+Se activa en **Ajustes > Reglas > Combustible en vivo**. El detalle tecnico
+(umbrales, salvedades, validacion de sensores) esta en
+[COMBUSTIBLE.md](./docs/COMBUSTIBLE.md).
+
 ### Zonas de riesgo
 
 La regla *Perdio senal en zona de riesgo* convierte un evento

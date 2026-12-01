@@ -83,6 +83,8 @@
         // v6.12: geoAlertas tambien es un grupo de opciones: si el cfg guardado
         // trae solo algunas claves, las que faltan deben venir de DEFAULTS.
         if (base.geoAlertas) out.geoAlertas = Object.assign({}, base.geoAlertas, (over && over.geoAlertas) || {});
+        // v8.15: combustible tambien es un grupo de opciones (informe + vivo).
+        if (base.combustible) out.combustible = Object.assign({}, base.combustible, (over && over.combustible) || {});
         return out;
     }
 

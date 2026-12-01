@@ -2110,17 +2110,42 @@ function rxFuelNiveles(m, sens, claves) {
     return out;
 }
 // Una muestra del historial: tiempo, posicion, velocidad, nivel(es) y motor.
+// v8.15: si el catalogo del sensor trae tabla de calibracion, el crudo del
+// mensaje se convierte a LITROS y los tanques se SUMAN (el total que muestra la
+// plataforma como *TOTAL*). Antes se comparaba el crudo del ADC contra umbrales
+// en litros: cualquier ruido de 10 cuentas parecia una descarga.
 function rxFuelMsg(m, sens, claves) {
     if (!m || !m.pos) return null;
     const t = Number(m.t) || 0;
     if (!t) return null;
-    const nd = rxFuelNivelDe(m, sens, claves);
+    const params = (m.params || m.p) || null;
+    let niv = {};
+    let total = null;
+    let sensores = null;
+    try { if (typeof combSensoresComb === 'function') sensores = combSensoresComb(sens); } catch (_) { sensores = null; }
+    if (params && sensores && Object.keys(sensores).length) {
+        Object.keys(sensores).forEach((k) => {
+            if (params[k] == null) return;
+            const v = (typeof combCalibra === 'function')
+                ? combCalibra(params[k], sensores[k].tabla)
+                : rxFuelNum(params[k]);
+            if (v == null) return;
+            niv[k] = v;
+            total = (total == null ? 0 : total) + v;
+        });
+    }
+    let nd = null;
+    if (total == null) {
+        nd = rxFuelNivelDe(m, sens, claves);
+        if (nd) { total = nd.v; niv = rxFuelNiveles(m, sens, claves); }
+    }
+    const clavesNiv = Object.keys(niv);
     return {
         t: t, lat: (m.pos.y != null && isFinite(+m.pos.y)) ? +m.pos.y : null,
         lon: (m.pos.x != null && isFinite(+m.pos.x)) ? +m.pos.x : null,
         s: Number(m.pos.s) || 0,
-        fuel: nd ? nd.v : null, fuelKey: nd ? nd.k : null,
-        niv: rxFuelNiveles(m, sens, claves), motor: rxFuelMotor(m, sens)
+        fuel: total, fuelKey: (total != null && clavesNiv.length === 1) ? clavesNiv[0] : (nd ? nd.k : null),
+        niv: niv, motor: rxFuelMotor(m, sens)
     };
 }
 // Claves de parametro vistas en los mensajes (para el diagnostico cuando no
@@ -2174,6 +2199,12 @@ function rxFuelDetecta(msgs, opts) {
     const motor = o.motor || 'todos';
     const out = [];
     const arr = rxFuelLimpia(msgs).sort((a, b) => a.t - b.t);
+    // v8.15: tope de cordura de la serie. Un sensor que pierde senal deja el
+    // nivel en 0 y la plataforma lo reporta como una descarga de cientos de
+    // litros; una caida mayor que la capacidad tampoco es una extraccion.
+    let maxNiv = 0;
+    arr.forEach((m) => { if (m.fuel != null) maxNiv = Math.max(maxNiv, m.fuel); });
+    const capSerie = Math.max(Number(o.capacidadL) || 0, maxNiv * 1.05, 1);
     let ref = -1;
     for (let k = 0; k < arr.length; k++) {
         const cur = arr[k];
@@ -2191,6 +2222,26 @@ function rxFuelDetecta(msgs, opts) {
         const dt = cur.t - r.t;
         if (dt > win) { ref = k; continue; }   // caida demasiado lenta
         if (caida < th) continue;              // aun no llega al umbral
+        // v8.15: nivel en cero = el sensor perdio senal (no se vacia un tanque)
+        if (cur.fuel != null && cur.fuel <= 1) { ref = k; continue; }
+        if (caida > capSerie) { ref = k; continue; }   // delta imposible
+        // v8.15: con dos tanques, si solo cae uno y el otro esta clavado cerca
+        // de cero, el sospechoso es el sensor (no el tanque). Un trasvase ya se
+        // descarta mas abajo. Si el otro tanque tiene nivel sano, la caida se
+        // mantiene: puede ser una extraccion de un solo tanque.
+        if (r.niv && cur.niv && Object.keys(r.niv).length >= 2) {
+            const claves = Object.keys(r.niv).filter((k2) => cur.niv[k2] != null);
+            if (claves.length >= 2) {
+                let suma = 0, mayor = 0, otroBajo = false;
+                claves.forEach((k2) => {
+                    const d = Math.abs(r.niv[k2] - cur.niv[k2]);
+                    suma += d;
+                    if (d > mayor) mayor = d;
+                    if (d < 2 && r.niv[k2] <= 5) otroBajo = true;
+                });
+                if (otroBajo && suma > 0 && (mayor / suma) > 0.8) { ref = k; continue; }
+            }
+        }
         const mot = (cur.motor == null) ? r.motor : cur.motor;
         if (motor === 'on' && mot !== true) { ref = k; continue; }
         if (motor === 'off' && mot !== false) { ref = k; continue; }

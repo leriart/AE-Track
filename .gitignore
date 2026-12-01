@@ -6,6 +6,8 @@ node_modules/
 CodigoWialon.txt
 STS/
 rondo-estilos-plataforma.json
+# Datos de trabajo del analisis de combustible (no se versionan).
+.fueltmp/
 
 # Logs de la plataforma pegados en docs/ al depurar (no van al repo)
 docs/*.log

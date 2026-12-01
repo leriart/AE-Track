@@ -633,7 +633,10 @@
         // normal, dentro de R.geoAlerta.
         geoAlerta: 'rondo.api.s.geoalerta',
         // v6.13: geocercas dibujadas en Rondo (fuera de la plataforma).
-        geolocal: 'rondo.api.s.geolocal'
+        geolocal: 'rondo.api.s.geolocal',
+        // v8.15: vigilancia de combustible en vivo. Guarda solo lo imprescindible
+        // (unidades ya vistas y ultima marca leida), no las muestras.
+        combVivo: 'rondo.api.s.combvivo'
     });
 
     /* ============================ VALORES POR DEFECTO ============================ */
@@ -815,9 +818,10 @@
             cooldownS: 0
         }),
         // v8.3: deteccion PROPIA de robo/perdida de combustible (fragmento 56).
-        // Apagada por defecto; se prueba en tests/combustible.test.js y la usan
-        // el informe de combustible y su validacion. Los valores son los del
-        // algoritmo puro (COMB_DEF): ajustarlos cambia el umbral de descarte.
+        // v8.15: calibracion crudo->litros y alerta EN VIVO (fragmento 61);
+        // ver docs/COMBUSTIBLE.md. Apagada por defecto: se enciende en
+        // Ajustes > Reglas > Combustible en vivo. Los tunables del informe
+        // son los de COMB_DEF; los del vivo, los de COMB_VIVO_DEF.
         combustible: Object.freeze({
             // interruptor maestro del algoritmo propio
             on: false,
@@ -844,7 +848,46 @@
             // sigmas de MAD que forman la banda de ruido
             bandaK: 3,
             // 0 = la convergencia no filtra por hora (solo radio)
-            convVentanaMin: 0
+            convVentanaMin: 0,
+            // ── v8.15: ALERTA EN VIVO ─────────────────────────────────────
+            // Vigila el nivel de combustible mientras Rondo corre y avisa en
+            // cuanto detecta un escalon sostenido con la unidad parada.
+            // Requiere `on`. `alcance`: 'vigiladas' (lista seleccionada) o
+            // 'flota' (todas las unidades con sensor de combustible).
+            vivo: true,
+            alcance: 'vigiladas',
+            // cada cuanto se consulta la API (s)
+            seg: 60,
+            // unidades por ciclo cuando el alcance es 'flota' (rotacion)
+            lote: 8,
+            // caida minima (L) para avisar
+            litrosVivo: 25,
+            // umbral = max(litrosVivo, ruidoK * sigma del sensor)
+            ruidoK: 6,
+            // minutos de meseta estable antes del escalon
+            antMin: 30,
+            // minutos de meseta estable despues (confirmacion)
+            postMin: 15,
+            // desviacion maxima (L) dentro de una meseta
+            estabL: 3,
+            // km/h por encima de esto la unidad se movia
+            velMax: 3,
+            // si el nivel vuelve antes de N min, no fue perdida
+            recuperaMinVivo: 120,
+            // subida (L) que delata un repostaje cercano
+            repostajeL: 15,
+            // tope de cordura para el total de tanques (L)
+            capacidadVivo: 900,
+            // puntaje minimo 0-7 para avisar
+            puntajeMin: 4,
+            // horas minimas entre dos avisos de la misma unidad
+            cooldownVivoMin: 180,
+            // un evento mas viejo que N min ya no se avisa (evita alarmas
+            // de historial al arrancar)
+            recenciaMin: 180,
+            // minutos de historial que se bajan al arrancar cada unidad (la
+            // deteccion necesita 30 min de meseta + 15 de confirmacion)
+            arranqueMin: 120
         }),
         // v5.15: tolerancia de desvio por municipio. Mientras la unidad siga
         // DENTRO de un municipio por el que pasa su ruta (o una de sus
@@ -980,6 +1023,8 @@
         // v6.12: geoAlertas tambien es un grupo de opciones: si el cfg guardado
         // trae solo algunas claves, las que faltan deben venir de DEFAULTS.
         if (base.geoAlertas) out.geoAlertas = Object.assign({}, base.geoAlertas, (over && over.geoAlertas) || {});
+        // v8.15: combustible tambien es un grupo de opciones (informe + vivo).
+        if (base.combustible) out.combustible = Object.assign({}, base.combustible, (over && over.combustible) || {});
         return out;
     }
 

@@ -70,6 +70,9 @@
         // normal, dentro de R.geoAlerta.
         geoAlerta: 'rondo.api.s.geoalerta',
         // v6.13: geocercas dibujadas en Rondo (fuera de la plataforma).
-        geolocal: 'rondo.api.s.geolocal'
+        geolocal: 'rondo.api.s.geolocal',
+        // v8.15: vigilancia de combustible en vivo. Guarda solo lo imprescindible
+        // (unidades ya vistas y ultima marca leida), no las muestras.
+        combVivo: 'rondo.api.s.combvivo'
     });
 
