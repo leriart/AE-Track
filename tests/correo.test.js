@@ -22,11 +22,15 @@ const H = {
 };
 const stubs = [
     'const APP = H.APP;',
-    'function httpRequest(o){ H.peticiones.push(o); const r = H.respuestas.shift(); return Promise.resolve(r || { ok: true, status: 201, texto: "" }); }'
+    'function httpRequest(o){ H.peticiones.push(o); const r = H.respuestas.shift(); return Promise.resolve(r || { ok: true, status: 201, texto: "" }); }',
+    'function rxFuelMapaURL(inc){ return (inc && inc.lat != null) ? "https://static-maps.yandex.ru/1.x/?lang=es_ES&pl=1" : ""; }',
+    'function rxFuelVeredictoTxt(v){ return v === "robo" ? "Descarga no autorizada" : String(v || ""); }',
+    'function rxFuelIncidenciaDatos(){ return "115,2 L en 14 min"; }',
+    'function rxChoferDe(){ return { nombre: "Juan Perez", fuente: "local" }; }'
 ].join('\n');
 const code = stubs + '\n' + src.slice(ini, fin) +
     '\nreturn {CORREO_SEV,CORREO_SEV_TXT,correoSevRank,correoDestinatarios,correoReglaOk,' +
-    'correoDebe,correoFecha,correoAsunto,correoMapa,correoTexto,correoHtml,correoConfig,' +
+    'correoDebe,correoFecha,correoAsunto,correoMapa,correoTexto,correoHtml,correoConfig,correoCampos,correoChartURL,correoMapaURL,correoFechaHora,' +
     'correoPayloadBrevo,correoPayloadFormSubmit,correoEstado,correoEnvia,correoProcesa,' +
     'correoAlerta,correoPrueba};';
 const mod = new Function('H', code)(H);
@@ -86,6 +90,37 @@ const html = mod.correoHtml(ALERTA, base());
 ok('html: escapa el detalle', html.indexOf('115.2 L') >= 0 && html.indexOf('<div') >= 0);
 ok('html: enlaces de mapa', html.indexOf('google.com/maps') >= 0 && html.indexOf('openstreetmap.org') >= 0);
 ok('mapa: null sin coordenadas', mod.correoMapa({}) === null);
+
+// ── Detalle de la incidencia (v8.17) ────────────────────────────────────────
+const INC = {
+    eco: '3277', t: 1795795326, t1: 1795796166, litros: 115.2, min: 14,
+    nivelIni: 824, nivelFin: 709, tanques: { a: 57.5, b: 57.8 }, motor: true,
+    veredicto: 'robo', puntaje: 6, chofer: 'Juan Perez', choferFuente: 'local',
+    lat: 20.65, lon: -103.15, zona: 'PATIO', fuente: 'sensor',
+    serie: [{ t: 1795791726, n: 824 }, { t: 1795795326, n: 824 }, { t: 1795796166, n: 709 }, { t: 1795797966, n: 709 }],
+    track: [{ t: 1795791726, lat: 20.6499, lon: -103.1501 }, { t: 1795795326, lat: 20.65, lon: -103.15 }]
+};
+const campos = mod.correoCampos(ALERTA, INC);
+ok('campos: vehiculo, fecha, hora e incidencia', campos.vehiculo === '3277' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(campos.fecha) && /^\d{2}:\d{2}$/.test(campos.hora) &&
+    /Descarga no autorizada/.test(campos.incidencia), JSON.stringify(campos));
+ok('campos: chofer y datos de la incidencia', campos.chofer === 'Juan Perez' && /115,2 L/.test(campos.datos));
+ok('campos: sin incidencia cae al aviso', (function () {
+    const c = mod.correoCampos(ALERTA, null);
+    return c.vehiculo === '3277' && c.incidencia.indexOf('Robo de combustible') >= 0;
+})());
+const chartURL = mod.correoChartURL(INC);
+ok('grafica: url de QuickChart con la serie', chartURL.indexOf('https://quickchart.io/chart') === 0 && chartURL.length > 200);
+ok('grafica: sin serie no inventa imagen', mod.correoChartURL({ serie: [] }) === '');
+ok('mapa: usa el mapa con traza de la incidencia', mod.correoMapaURL(INC).indexOf('yandex') >= 0 && mod.correoMapaURL({}) === '');
+const txtInc = mod.correoTexto(ALERTA, base(), INC);
+ok('texto: campos pedidos y chofer', txtInc.indexOf('Vehiculo: 3277') >= 0 &&
+    txtInc.indexOf('Fecha: ') >= 0 && txtInc.indexOf('Chofer: Juan Perez') >= 0 &&
+    txtInc.indexOf('Grafica: https://quickchart.io') >= 0);
+const htmlInc = mod.correoHtml(ALERTA, base(), INC);
+ok('html: tabla de campos e imagenes', htmlInc.indexOf('Vehiculo') >= 0 && htmlInc.indexOf('3277') >= 0 &&
+    htmlInc.indexOf('Datos de la incidencia') >= 0 && htmlInc.indexOf('Chofer') >= 0 &&
+    htmlInc.indexOf('quickchart.io') >= 0 && htmlInc.indexOf('static-maps.yandex.ru') >= 0);
 
 // ── Payloads ────────────────────────────────────────────────────────────────
 const pb = mod.correoPayloadBrevo(base(), ALERTA);

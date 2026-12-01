@@ -172,13 +172,27 @@ function combVivoAvisa(item, cfg) {
     try { if (typeof rxFuelZona === 'function') zona = rxFuelZona(e.lat, e.lon) || ''; } catch (_) { zona = ''; }
     const litros = Math.round(combNum(e.delta) * 10) / 10;
     const detalle = (e.detalle || '') + (zona ? ' \u00b7 ' + zona : '');
+    // v8.17: detalle de la incidencia para el correo (serie + traza + chofer).
+    // El buffer ya esta en memoria: no hay peticion extra.
+    let incidencia = null;
+    try {
+        const st0 = combVivoEstado();
+        const bruto = st0.buf[info.clave] || [];
+        if (bruto.length && typeof rxFuelDetalleMuestras === 'function') {
+            const muestras = bruto.map((m) => ({ t: m.t, fuel: m.nivel, lat: m.lat, lon: m.lon, s: m.s, motor: m.motor }));
+            incidencia = rxFuelDetalleMuestras(info.eco, info.id, e, muestras, {
+                ubi: zona, placa: info.placa, fuente: 'sensor'
+            });
+        }
+    } catch (_) { incidencia = null; }
     try {
         pushAlert({
             regla: 'combustible', sev: 'critico', clave: info.clave, eco: info.eco,
             titulo: 'Robo de combustible \u00b7 ' + etq,
             detalle: detalle,
             hablar: 'Posible robo de combustible en ' + etq + ': ' + litros + ' litros.',
-            lat: e.lat, lon: e.lon, zona: zona, icono: 'riesgo'
+            lat: e.lat, lon: e.lon, zona: zona, icono: 'riesgo',
+            incidencia: incidencia
         });
     } catch (_) { /* noop */ }
     const st = combVivoEstado();

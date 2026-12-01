@@ -322,6 +322,13 @@ pierden senal.
   la convergencia con carnada usan el mismo detector. La tabla de perdidas trae
   una columna **Veredicto** con la confianza 0-7; la carnada solo toma los
   eventos firmes para no formar puntos con falsos positivos.
+- **Hojas por incidencia**: el boton **Incidencias** abre una hoja A4 por
+  evento con vehiculo, fecha, hora, incidencia, datos, chofer, grafica del nivel
+  antes/durante/despues y mapa con la traza. El PDF las agrega al final, una por
+  pagina (200 incidencias = 200 hojas).
+- **Chofer**: se carga en **Ajustes > Avisos > Choferes** como
+  `ECO, Nombre, desde, hasta` (fechas opcionales). La cuenta de Wialon de esta
+  flota no tiene conductores, asi que el registro local es la fuente.
 
 Se activa en **Ajustes > Reglas > Combustible en vivo**. El detalle tecnico
 (umbrales, salvedades, validacion de sensores) esta en

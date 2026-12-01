@@ -664,6 +664,9 @@
             '</div>' +
             '<span id="c-correo-status" style="font-size:11.5px;display:block;margin-top:4px"></span>' +
             '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Brevo: crea la cuenta gratis, verifica el remitente y pega la API key; los destinatarios pueden ser cualquiera. FormSubmit: no necesita cuenta; el primer correo pide confirmación al destinatario. El correo sale al instante de cada alerta aceptada.</span>' +
+            '<h4>Choferes</h4>' +
+            '<label>Asignaciones (una por línea: ECO, Nombre, desde, hasta) <textarea id="c-choferes" rows="4" style="width:100%" spellcheck="false" placeholder="ECO-001, Juan Perez, 2026-11-01, 2026-11-30&#10;ECO-002, Maria Lopez"></textarea></label>' +
+            '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Se usa el chofer vigente a la hora de la incidencia. Las fechas son opcionales; sin fecha, la asignación vale siempre. Se incluye en el informe y en el correo.</span>' +
             '<h4>Horario y vigilancia</h4>' +
             '<label>Horario activo <input type="checkbox" id="c-hor-on"></label>' +
             '<label>Desde <input type="time" id="c-hor-a"></label>' +

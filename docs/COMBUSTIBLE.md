@@ -85,6 +85,51 @@ resultado del detector y la confianza (por ejemplo `Robo 6/7`, `Rebote 5/7` o
 `Fallo de sensor 5/7`). Los eventos con salvedades se muestran como candidatos
 para revisarlos, pero no alimentan la carnada.
 
+## 4.1 Hojas por incidencia (una por evento)
+
+Cada incidencia del informe puede salir en su **propia hoja A4**, con:
+
+- **Vehiculo, fecha, hora, incidencia, datos de la incidencia, chofer, zona,
+  coordenadas y fuente**.
+- Una **grafica del nivel** con las tres zonas sombreadas (**antes, durante la
+  perdida y despues**), marcas de inicio y fin, litros y horas.
+- Un **mapa de calles** con la traza de la unidad y el punto rojo de la
+  incidencia. Si la imagen no carga, cae a un croquis SVG con la traza, la
+  escala y las coordenadas. El mapa se pide en espanol (`lang=es_ES`).
+
+El boton **Incidencias** del informe abre las hojas en pantalla y el **PDF**
+las agrega al final, una por pagina. No hay tope practico: 200 incidencias son
+200 hojas (el informe guarda detalle hasta 300; el resto se lista en la tabla).
+El mapa usa el servicio estatico de Yandex (gratuito, sin clave) y la grafica
+del correo usa QuickChart. Ambos son solo imagenes: no envian datos de la flota
+a Rondo.
+
+### Chofer
+
+La cuenta de Wialon de esta flota **no tiene conductores** (`avl_driver` vacio),
+asi que no hay asignacion historica en la plataforma. Rondo permite llevar un
+registro local en **Ajustes > Avisos > Choferes**, una linea por asignacion:
+
+```
+ECO, Nombre, desde, hasta
+ECO-001, Juan Perez, 2026-11-01, 2026-11-30
+ECO-002, Maria Lopez
+```
+
+Las fechas son ISO (`AAAA-MM-DD`) y opcionales: sin fechas, la asignacion vale
+siempre; con fechas, se elige la que cubre la hora del evento. El informe y el
+correo muestran el chofer vigente; si no hay registro, muestran
+`Sin chofer registrado`. Si la plataforma devuelve un conductor actual, se usa
+como respaldo y se marca `(Wialon, actual)`.
+
+## 4.2 Correo
+
+El correo de una alerta de combustible incluye los mismos campos (vehiculo,
+fecha, hora, incidencia, datos y chofer) y las imagenes de la grafica y del
+mapa. Los clientes de correo no dibujan SVG ni CSS de impresion: por eso la
+grafica y el mapa viajan como imagenes (QuickChart y mapa estatico) y el texto
+lleva los enlaces. Ver [CORREO.md](./CORREO.md).
+
 ## 3. Puntaje de confianza (0-7)
 
 | Componente | Puntos |

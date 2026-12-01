@@ -269,6 +269,11 @@
             maxHora: 20,
             asuntoPrefijo: '[Rondo]'
         }),
+        // v8.17: registro local de choferes para el informe y el correo.
+        // Una linea por asignacion: ECO, Nombre, desde, hasta (fechas ISO
+        // opcionales). Se usa el chofer vigente a la hora del evento; si la
+        // plataforma devuelve un conductor actual, se usa como respaldo.
+        choferes: '',
         // v5.15: tolerancia de desvio por municipio. Mientras la unidad siga
         // DENTRO de un municipio por el que pasa su ruta (o una de sus
         // paradas), el desvio no se marca hasta desvioMunicipioM metros.

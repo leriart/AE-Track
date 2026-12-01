@@ -82,6 +82,8 @@ const code = stubs + '\n' + src.slice(iniComb, finComb) + '\n' + src.slice(ini, 
     'rxInfLista,rxInfItemsTipo,rxInfPrecargaItems,rxInfObjetosTipo,' +
     'rxFuelNivel,rxFuelMotor,rxFuelMsg,rxFuelDetecta,rxFuelCorre,rxFuelSensores,rxFuelUnidadesTodas,' +
     'rxFuelTplCombustible,rxFuelEsTpl,RX_FUEL_TPL,rxFuelTieneMarca,rxFuelFiltraMarca,' +
+    'rxFuelMuestreo,rxChoferesParse,rxChoferDe,rxFuelDetalleMuestras,rxFuelGraficaSVG,rxFuelMapaSVG,' +
+    'rxFuelMapaURL,rxFuelIncidenciaDatos,rxFuelIncidenciaHTML,rxFuelIncidenciasHTML,RX_FUEL_DET_MAX,' +
     'rxFuelMetricas,rxFuelVeredicto,rxFuelClaves,rxFuelCatalogo,rxFuelParamsVistos,rxFuelLimpia,rxFuelAgrupa,' +
     'rxFuelNivelDe,rxFuelNiveles,rxFuelRecuperado,rxFuelMarcaRecuperacion,rxFuelAplicaRecuperacion,' +
     'rxFuelTablaDescarga,rxFuelTplDescarga,rxFuelUsaPlataforma,' +
@@ -559,6 +561,39 @@ function execs() { return calls.filter((c) => c.m === 'report/exec_report'); }
         JSON.stringify(evLarga.map((e) => ({ l: e.litros, v: e.veredicto, f: e.firme }))));
     ok('combustible: la serie larga respeta los dos tanques',
         evLarga.length === 1 && evLarga[0].tanques && Math.abs(evLarga[0].tanques.a - 30) < 1);
+    // v8.17: chofer, grafica y mapa por incidencia (una hoja por evento).
+    APP.config.choferes = '3277, Juan Perez, 2026-11-01, 2026-11-30';
+    const tInc = Math.floor(new Date(2026, 10, 26, 10, 12).getTime() / 1000);
+    const muestrasInc = [];
+    for (let i = 0; i < 140; i++) {
+        const l = (i < 60) ? 400 : ((i < 64) ? 400 - (i - 59) * 15 : 340);
+        muestrasInc.push({ t: tInc - 3600 + i * 60, fuel: l, lat: 20.65 + i * 0.00005, lon: -103.15 + i * 0.00005, s: 0, motor: false });
+    }
+    const inc = mod.rxFuelDetalleMuestras('3277', 1, {
+        desde: tInc, hasta: tInc + 14 * 60, litros: 60, min: 14, nivelIni: 400, nivelFin: 340,
+        lat: 20.65, lon: -103.15, motor: false, veredicto: 'robo', puntaje: 6, tanques: { a: 30, b: 30 }
+    }, muestrasInc, { ubi: 'PATIO', fuente: 'sensor' });
+    const listaCh = mod.rxChoferesParse('3277, Juan Perez, 2026-11-01, 2026-11-30');
+    ok('chofer: parsea ECO, nombre y fechas', listaCh.length === 1 && listaCh[0].nombre === 'Juan Perez' && listaCh[0].desde && listaCh[0].hasta);
+    ok('chofer: elige el vigente a la hora del evento', inc.chofer === 'Juan Perez' && inc.choferFuente === 'local');
+    ok('chofer: fuera de rango no asigna', mod.rxChoferDe('3277', tInc + 40 * 86400).nombre === '');
+    ok('detalle: serie, traza y tanques', inc.serie.length >= 2 && inc.track.length >= 2 && inc.tanques.a === 30);
+    const mues = mod.rxFuelMuestreo([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4);
+    ok('detalle: muestreo conserva extremos', mues.length === 4 && mues[0] === 1 && mues[3] === 10);
+    const svgG = mod.rxFuelGraficaSVG(inc);
+    ok('grafica: svg con antes/despues y litros', svgG.indexOf('<svg') >= 0 && svgG.indexOf('ANTES') >= 0 &&
+        svgG.indexOf('DESPUES') >= 0 && svgG.indexOf('60,0 L') >= 0);
+    const mapUrl = mod.rxFuelMapaURL(inc, 640, 300);
+    ok('mapa: url estatica con traza y en espanol', mapUrl.indexOf('static-maps.yandex.ru') >= 0 &&
+        mapUrl.indexOf('lang=es_ES') >= 0 && mapUrl.indexOf('pl=') >= 0);
+    const page = mod.rxFuelIncidenciaHTML(inc, 1, 2);
+    ok('hoja: campos pedidos', page.indexOf('Vehiculo') >= 0 && page.indexOf('Fecha') >= 0 &&
+        page.indexOf('Hora') >= 0 && page.indexOf('Datos de la incidencia') >= 0 &&
+        page.indexOf('Juan Perez') >= 0 && page.indexOf('Incidencia 1 de 2') >= 0);
+    ok('hoja: grafica y mapa', page.indexOf('rx-inc-svg') >= 0 && page.indexOf('Mapa de la incidencia') >= 0);
+    const docInc = mod.rxFuelIncidenciasHTML([inc, inc], { portada: true });
+    ok('hojas: una por incidencia + portada', (docInc.match(/class="rx-inc-hoja"/g) || []).length === 3 &&
+        docInc.indexOf('page-break-after:always') >= 0);
     // Ejecucion completa con el historial simulado.
     fuelMsgs = muestras.map((m) => ({ t: m.t, pos: { y: m.lat, x: m.lon, s: m.s }, params: { fuel: m.fuel, engine: 0 } }));
     APP.unidades = [{ id: 7, nm: 'CDOS.105', sens: { 5: { n: 'Nivel de combustible' } } }];

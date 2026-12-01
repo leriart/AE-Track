@@ -2325,6 +2325,9 @@
             '</div>' +
             '<span id="c-correo-status" style="font-size:11.5px;display:block;margin-top:4px"></span>' +
             '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Brevo: crea la cuenta gratis, verifica el remitente y pega la API key; los destinatarios pueden ser cualquiera. FormSubmit: no necesita cuenta; el primer correo pide confirmación al destinatario. El correo sale al instante de cada alerta aceptada.</span>' +
+            '<h4>Choferes</h4>' +
+            '<label>Asignaciones (una por línea: ECO, Nombre, desde, hasta) <textarea id="c-choferes" rows="4" style="width:100%" spellcheck="false" placeholder="ECO-001, Juan Perez, 2026-11-01, 2026-11-30&#10;ECO-002, Maria Lopez"></textarea></label>' +
+            '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Se usa el chofer vigente a la hora de la incidencia. Las fechas son opcionales; sin fecha, la asignación vale siempre. Se incluye en el informe y en el correo.</span>' +
             '<h4>Horario y vigilancia</h4>' +
             '<label>Horario activo <input type="checkbox" id="c-hor-on"></label>' +
             '<label>Desde <input type="time" id="c-hor-a"></label>' +
@@ -5855,6 +5858,7 @@
                     : (est && est.ultimoOk ? ('Último envío: ' + new Date(est.ultimoOk).toLocaleString()) : '');
                 cCorEst.style.color = est && est.ultimoError ? 'var(--rondo-bad, #b30b27)' : 'var(--rondo-fg-dim)';
             }
+            const cChof = byId('c-choferes'); if (cChof) cChof.value = APP.config.choferes || '';
             g('c-voz').checked = !!APP.config.voice;
             g('c-voz-lang').value = APP.config.voiceLang || 'es-MX';
             g('c-voz-motor').value = APP.config.vozMotor || 'web';
@@ -6219,6 +6223,7 @@
             const cCorRegEl = byId('c-correo-reglas'); if (cCorRegEl) cf.correo.reglas = cCorRegEl.value || 'combustible';
             const cCorSevEl = byId('c-correo-sev'); if (cCorSevEl) cf.correo.sevMin = cCorSevEl.value || 'alto';
             const cCorMaxEl = byId('c-correo-max'); if (cCorMaxEl) cf.correo.maxHora = clamp(isoNum(cCorMaxEl.value, cf.correo.maxHora), 1, 200);
+            const cChofEl = byId('c-choferes'); if (cChofEl) cf.choferes = String(cChofEl.value || '').slice(0, 20000);
             // Texto del boton Probar voz (truncado a 180 chars por el input).
             const vozTestEl = byId('c-voz-test-text');
             if (vozTestEl) cf.vozTest = String(vozTestEl.value || '').trim().slice(0, 180) || DEFAULTS.vozTest;
@@ -15031,6 +15036,7 @@ function rxInfHTML(t) {
         (t.mapa ? '<h2 class="seccion">1. Mapa</h2>' + t.mapa : '') +
         '<h2 class="seccion">' + (t.mapa ? '2' : '1') + '. Tabla</h2>' + mas +
         rxInfTabla(cab, filas) +
+        (t.incidenciasHtml ? '<div class="rx-inc-combined">' + t.incidenciasHtml + '</div>' : '') +
         rxInfPie() + '</body></html>';
 }
 // Datos ya calculados: todo lo que se pinta sale de aqui, y las salidas usan
@@ -15689,10 +15695,444 @@ function rxFuelVeredicto(met, opts) {
 // ── Ejecucion del reporte ───────────────────────────────────────────────
 // `unidades` es la lista [{id, eco, u}] a barrer. Devuelve la forma que ya
 // entiende la pantalla de informes (cols/filas/tablas/meta).
+// ── v8.17: chofer y detalle por incidencia ──────────────────────────────
+// La cuenta de Wialon puede no tener conductores (en esta flota no hay), asi
+// que el operador puede llevar un registro local: una linea por asignacion
+// "ECO, Nombre, desde, hasta" con fechas ISO opcionales. Se elige el chofer
+// vigente a la hora del evento; si no hay registro local se usa el conductor
+// actual que devuelva la plataforma (si se cargo).
+/* === BEGIN: fuel-detalle === */
+const RX_FUEL_DET_PTS = 90;     // puntos de la grafica por incidencia
+const RX_FUEL_DET_TRACK = 70;   // puntos de la traza del mapa
+const RX_FUEL_DET_MAX = 300;    // incidencias con detalle por informe (200 hojas = 200)
+function rxChoferFechaMs(s, fin) {
+    const t = String(s == null ? '' : s).trim();
+    if (!t) return null;
+    let m = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+    if (!m) m = t.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (!m) return null;
+    let y, mo, d;
+    if (m[1].length === 4) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+    else { d = +m[1]; mo = +m[2]; y = +m[3]; }
+    const dt = new Date(y, mo - 1, d, fin ? 23 : 0, fin ? 59 : 0, fin ? 59 : 0, fin ? 999 : 0);
+    return isFinite(dt.getTime()) ? dt.getTime() : null;
+}
+function rxChoferesParse(txt) {
+    const out = [];
+    String(txt == null ? '' : txt).split(/\r?\n/).forEach((line, idx) => {
+        const l = line.trim();
+        if (!l || l.charAt(0) === '#') return;
+        const p = l.split(/\s*[;,|\t]\s*/);
+        if (p.length < 2) return;
+        const eco = String(p[0] || '').trim();
+        const nombre = String(p[1] || '').trim();
+        if (!eco || !nombre) return;
+        out.push({
+            eco: eco, nombre: nombre,
+            desde: p[2] ? rxChoferFechaMs(p[2], false) : null,
+            hasta: p[3] ? rxChoferFechaMs(p[3], true) : null,
+            orden: idx
+        });
+    });
+    return out;
+}
+function rxChoferDe(eco, t, placa) {
+    const claves = [];
+    [eco, placa].forEach((v) => { const n = norm(v); if (n) claves.push(n); });
+    const ts = (Number(t) || 0) * 1000;
+    const lista = rxChoferesParse(APP.config && APP.config.choferes);
+    let mejor = null;
+    for (const c of lista) {
+        if (claves.indexOf(norm(c.eco)) < 0) continue;
+        if (c.desde != null && ts < c.desde) continue;
+        if (c.hasta != null && ts > c.hasta) continue;
+        if (!mejor || ((c.desde || 0) >= (mejor.desde || 0))) mejor = c;
+    }
+    if (mejor) return { nombre: mejor.nombre, fuente: 'local' };
+    try {
+        if (typeof RX_INF !== 'undefined' && RX_INF.conductor) {
+            for (const u of (APP.unidades || [])) {
+                if (!u || u.id == null) continue;
+                let info = null;
+                try { info = parseUnitName(u); } catch (_) { info = null; }
+                if (!info) continue;
+                const okEco = info.eco && claves.indexOf(norm(info.eco)) >= 0;
+                const okPlaca = info.placa && claves.indexOf(norm(info.placa)) >= 0;
+                if (!okEco && !okPlaca) continue;
+                const nm = RX_INF.conductor[String(u.id)];
+                if (nm) return { nombre: String(nm), fuente: 'wialon' };
+            }
+        }
+    } catch (_) { /* noop */ }
+    return { nombre: '', fuente: 'sin' };
+}
+// Submuestreo uniforme conservando extremos: la grafica no necesita 5.000
+// puntos para mostrar el antes, el durante y el despues.
+function rxFuelMuestreo(arr, max) {
+    const a = arr || [], n = a.length, m = Math.max(2, Number(max) || 60);
+    if (n <= m) return a.slice();
+    const out = [];
+    const paso = (n - 1) / (m - 1);
+    for (let i = 0; i < m; i++) out.push(a[Math.round(i * paso)]);
+    return out;
+}
+// Detalle de UNA incidencia: ventana de serie (1 h antes, 1.5 h despues), traza
+// para el mapa, chofer vigente y datos del evento. Acepta eventos del detector
+// (tAlto/tFin) y de la plataforma (desde/hasta, ms0/ms1 ya convertidos).
+function rxFuelDetalleMuestras(eco, uid, e, muestras, opts) {
+    const o = opts || {};
+    const ev = e || {};
+    const t0 = Number(ev.desde != null ? ev.desde : (ev.tAlto != null ? ev.tAlto : ev.t)) || 0;
+    let t1 = Number(ev.hasta != null ? ev.hasta : (ev.tFin != null ? ev.tFin : (ev.tBajo != null ? ev.tBajo : t0))) || t0;
+    if (t1 < t0) t1 = t0;
+    const desde = t0 - 3600, hasta = t1 + 5400;
+    const win = (muestras || []).filter((m) => m && m.t >= desde && m.t <= hasta && m.fuel != null);
+    const serie = rxFuelMuestreo(win, RX_FUEL_DET_PTS).map((m) => ({ t: m.t, n: m.fuel }));
+    const track = rxFuelMuestreo(win.filter((m) => m.lat != null && m.lon != null), RX_FUEL_DET_TRACK)
+        .map((m) => ({ t: m.t, lat: m.lat, lon: m.lon }));
+    let lat = (ev.lat != null && isFinite(Number(ev.lat))) ? Number(ev.lat) : null;
+    let lon = (ev.lon != null && isFinite(Number(ev.lon))) ? Number(ev.lon) : null;
+    if (lat == null && track.length) { lat = track[track.length - 1].lat; lon = track[track.length - 1].lon; }
+    if (lat != null && lon != null && !track.some((p) => Math.abs(p.t - t0) < 60)) {
+        track.push({ t: t0, lat: lat, lon: lon });
+        track.sort((a, b) => a.t - b.t);
+    }
+    const ch = rxChoferDe(eco, t0, o.placa);
+    const nivIni = (ev.nivelIni != null) ? Number(ev.nivelIni)
+        : ((ev.nivelAntes != null) ? Number(ev.nivelAntes) : (serie.length ? serie[0].n : null));
+    const nivFin = (ev.nivelFin != null) ? Number(ev.nivelFin)
+        : ((ev.nivelDespues != null) ? Number(ev.nivelDespues) : (serie.length ? serie[serie.length - 1].n : null));
+    const litros = (ev.litros != null) ? Number(ev.litros) : Number(ev.delta || 0);
+    const min = (ev.min != null) ? Number(ev.min) : Math.round((Number(ev.durSeg) || 0) / 60);
+    return {
+        eco: String(eco || ''), uid: uid == null ? null : String(uid),
+        t: t0, t1: t1, litros: litros, min: min,
+        lat: lat, lon: lon, nivelIni: nivIni, nivelFin: nivFin,
+        motor: (ev.motor === true || ev.motor === false) ? ev.motor : null,
+        veredicto: ev.veredicto || '', puntaje: (ev.puntaje != null) ? ev.puntaje : null,
+        firme: ev.firme !== false,
+        ubi: o.ubi || '', zona: o.zona || '',
+        chofer: ch.nombre, choferFuente: ch.fuente,
+        tanques: (ev.tanques && typeof ev.tanques === 'object') ? ev.tanques : null,
+        serie: serie, track: track, fuente: o.fuente || 'sensor'
+    };
+}
+let _rxIncSvgSeq = 0;
+function rxIncId() { _rxIncSvgSeq++; return 'rxi' + _rxIncSvgSeq; }
+function rxIncN(v, dec) {
+    const n = Number(v);
+    if (!isFinite(n)) return '-';
+    return n.toFixed(dec == null ? 1 : Math.max(0, dec)).replace('.', ',');
+}
+function rxFuelFechaTxt(seg) {
+    try {
+        const d = new Date((Number(seg) || 0) * 1000);
+        const p2 = (x) => (x < 10 ? '0' + x : String(x));
+        return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    } catch (_) { return '-'; }
+}
+function rxFuelHoraTxt(seg) {
+    try {
+        const d = new Date((Number(seg) || 0) * 1000);
+        const p2 = (x) => (x < 10 ? '0' + x : String(x));
+        return p2(d.getHours()) + ':' + p2(d.getMinutes());
+    } catch (_) { return '-'; }
+}
+function rxFuelVeredictoTxt(v) {
+    const m = {
+        robo: 'Descarga no autorizada', descarga_no_autorizada: 'Descarga no autorizada',
+        sensor: 'Fallo de sensor', error_sensor: 'Fallo de sensor', rebote: 'Rebote del nivel',
+        consumo: 'Consumo en marcha', repostaje: 'Repostaje cercano', llenado_contiguo: 'Repostaje cercano',
+        tanque: 'Un solo tanque', ruido: 'Ruido', fuga: 'Fuga'
+    };
+    return m[v] || (v ? String(v) : 'Incidencia de combustible');
+}
+function rxFuelIncidenciaDatos(inc) {
+    const p = [];
+    p.push(rxIncN(inc.litros) + ' L en ' + Math.max(1, Math.round(Number(inc.min) || 0)) + ' min');
+    if (inc.nivelIni != null && inc.nivelFin != null) {
+        p.push('nivel ' + rxIncN(inc.nivelIni, 0) + ' \u2192 ' + rxIncN(inc.nivelFin, 0) + ' L');
+    }
+    if (inc.tanques && typeof inc.tanques === 'object') {
+        const tk = Object.keys(inc.tanques).filter((k) => inc.tanques[k] != null);
+        if (tk.length >= 2) p.push('tanques: ' + tk.map((k) => rxIncN(inc.tanques[k])).join(' + ') + ' L');
+    }
+    p.push(inc.motor === false ? 'motor apagado' : (inc.motor === true ? 'motor encendido' : 'motor sin dato'));
+    if (inc.puntaje != null) p.push('confianza ' + inc.puntaje + '/7');
+    return p.join('; ');
+}
+function rxFuelGraficaSVG(inc, ancho, alto) {
+    const W = Math.max(320, Number(ancho) || 680), H = Math.max(150, Number(alto) || 230);
+    const s = ((inc && inc.serie) || []).filter((p) => p && isFinite(Number(p.n)) && isFinite(Number(p.t)));
+    if (s.length < 2) return '<div class="rx-inc-vacio">Sin serie de nivel para graficar (la plataforma no devolvio nivel en la ventana).</div>';
+    const L = 50, R = 14, T = 28, B = 30;
+    const iw = W - L - R, ih = H - T - B;
+    const t0 = Number(inc.t) || s[0].t;
+    let t1 = Number(inc.t1) || (t0 + 60);
+    if (t1 < t0) t1 = t0;
+    let xmin = Math.min(s[0].t, t0), xmax = Math.max(s[s.length - 1].t, t1);
+    if (!(xmax > xmin)) xmax = xmin + 3600;
+    let ymin = Infinity, ymax = -Infinity;
+    s.forEach((p) => { const v = Number(p.n); if (v < ymin) ymin = v; if (v > ymax) ymax = v; });
+    if (!isFinite(ymin)) { ymin = 0; ymax = 1; }
+    const pad = Math.max(2, (ymax - ymin) * 0.12);
+    ymin -= pad; ymax += pad;
+    if (!(ymax > ymin)) ymax = ymin + 1;
+    const X = (t) => L + ((t - xmin) / (xmax - xmin)) * iw;
+    const Y = (v) => T + ih - ((v - ymin) / (ymax - ymin)) * ih;
+    const x0 = Math.max(L, Math.min(L + iw, X(t0)));
+    const x1 = Math.max(x0 + 2, Math.min(L + iw, X(t1)));
+    const xS = Math.max(L, Math.min(L + iw, X(s[0].t)));
+    const xE = Math.max(L, Math.min(L + iw, X(s[s.length - 1].t)));
+    const id = rxIncId();
+    const out = [];
+    out.push('<svg class="rx-inc-svg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="img" aria-label="Nivel de combustible antes, durante y despues de la incidencia">');
+    out.push('<defs><clipPath id="' + id + '"><rect x="' + L + '" y="' + T + '" width="' + iw + '" height="' + ih + '"/></clipPath></defs>');
+    out.push('<rect x="' + L + '" y="' + T + '" width="' + iw + '" height="' + ih + '" fill="#fbfcfe" stroke="#dbe2ec"/>');
+    // Franjas antes / perdida / despues.
+    const fr = [
+        { x: xS, w: Math.max(0, x0 - xS), c: '#f2f5f9', t: 'ANTES' },
+        { x: x0, w: Math.max(2, x1 - x0), c: 'rgba(179,11,39,.10)', t: 'PERDIDA' },
+        { x: x1, w: Math.max(0, xE - x1), c: '#eef7f1', t: 'DESPUES' }
+    ];
+    fr.forEach((r) => {
+        if (r.w > 0) out.push('<rect x="' + r.x.toFixed(1) + '" y="' + T + '" width="' + r.w.toFixed(1) + '" height="' + ih + '" fill="' + r.c + '" clip-path="url(#' + id + ')"/>');
+        if (r.w > 46) out.push('<text x="' + (r.x + r.w / 2).toFixed(1) + '" y="' + (T - 9) + '" text-anchor="middle" font-size="9" font-weight="700" fill="' + (r.t === 'PERDIDA' ? '#b30b27' : '#6b7889') + '" letter-spacing=".06em">' + r.t + '</text>');
+    });
+    // Rejilla y etiquetas del eje Y.
+    for (let i = 0; i <= 4; i++) {
+        const v = ymin + (ymax - ymin) * (i / 4);
+        const y = Y(v).toFixed(1);
+        out.push('<line x1="' + L + '" y1="' + y + '" x2="' + (L + iw) + '" y2="' + y + '" stroke="#e7ecf2" stroke-dasharray="3 3"/>');
+        out.push('<text x="' + (L - 7) + '" y="' + (Number(y) + 3).toFixed(1) + '" text-anchor="end" font-size="9" fill="#7b8797">' + rxIncN(v, 0) + '</text>');
+    }
+    // Area y linea del nivel.
+    const pts = s.map((p) => X(p.t).toFixed(1) + ',' + Y(p.n).toFixed(1)).join(' ');
+    out.push('<polygon points="' + X(s[0].t).toFixed(1) + ',' + (T + ih) + ' ' + pts + ' ' + X(s[s.length - 1].t).toFixed(1) + ',' + (T + ih) + '" fill="rgba(31,78,121,.06)" clip-path="url(#' + id + ')"/>');
+    out.push('<polyline points="' + pts + '" fill="none" stroke="#1f4e79" stroke-width="2.2" stroke-linejoin="round" clip-path="url(#' + id + ')"/>');
+    // Marcas del escalon y valores.
+    const cerca = (t) => {
+        let best = s[0];
+        for (const p of s) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+        return best;
+    };
+    const pa = cerca(t0), pb = cerca(t1);
+    out.push('<line x1="' + x0.toFixed(1) + '" y1="' + T + '" x2="' + x0.toFixed(1) + '" y2="' + (T + ih) + '" stroke="#b30b27" stroke-width="1.4" stroke-dasharray="5 3"/>');
+    out.push('<line x1="' + x1.toFixed(1) + '" y1="' + T + '" x2="' + x1.toFixed(1) + '" y2="' + (T + ih) + '" stroke="#b30b27" stroke-width="1.2" stroke-dasharray="2 4" opacity=".55"/>');
+    out.push('<circle cx="' + X(pa.t).toFixed(1) + '" cy="' + Y(pa.n).toFixed(1) + '" r="4" fill="#fff" stroke="#b30b27" stroke-width="2"/>');
+    out.push('<circle cx="' + X(pb.t).toFixed(1) + '" cy="' + Y(pb.n).toFixed(1) + '" r="4" fill="#b30b27"/>');
+    const etqX = Math.max(L + 4, Math.min(L + iw - 88, x0 + 6));
+    out.push('<text x="' + etqX.toFixed(1) + '" y="' + (T + 13) + '" font-size="11" font-weight="700" fill="#b30b27">' + rxIncN(inc.litros) + ' L</text>');
+    // Eje X: inicio, perdida y fin.
+    out.push('<text x="' + L + '" y="' + (H - 9) + '" font-size="9" fill="#7b8797">' + rxFuelHoraTxt(s[0].t) + '</text>');
+    out.push('<text x="' + x0.toFixed(1) + '" y="' + (H - 9) + '" text-anchor="middle" font-size="9" font-weight="700" fill="#b30b27">' + rxFuelHoraTxt(t0) + '</text>');
+    out.push('<text x="' + (L + iw) + '" y="' + (H - 9) + '" text-anchor="end" font-size="9" fill="#7b8797">' + rxFuelHoraTxt(s[s.length - 1].t) + '</text>');
+    out.push('</svg>');
+    return out.join('');
+}
+function rxFuelMapaSVG(inc, ancho, alto) {
+    const W = Math.max(320, Number(ancho) || 680), H = Math.max(170, Number(alto) || 250);
+    const pts = ((inc && inc.track) || []).filter((p) => p && isFinite(Number(p.lat)) && isFinite(Number(p.lon)));
+    if (!pts.length && (inc.lat == null || inc.lon == null)) {
+        return '<div class="rx-inc-vacio">Sin coordenadas para dibujar el mapa.</div>';
+    }
+    if (!pts.length) pts.push({ t: inc.t, lat: Number(inc.lat), lon: Number(inc.lon) });
+    const L = 14, R = 14, T = 24, B = 30;
+    const iw = W - L - R, ih = H - T - B;
+    const lat0 = pts.reduce((a, p) => a + Number(p.lat), 0) / pts.length;
+    const lon0 = pts.reduce((a, p) => a + Number(p.lon), 0) / pts.length;
+    const cos = Math.cos(lat0 * Math.PI / 180);
+    const m = pts.map((p) => ({
+        x: (Number(p.lon) - lon0) * 111320 * cos,
+        y: (Number(p.lat) - lat0) * 111320,
+        t: p.t
+    }));
+    let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+    m.forEach((p) => { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); });
+    const centro = { x: (minx + maxx) / 2, y: (miny + maxy) / 2 };
+    const spanX = Math.max(maxx - minx, 120), spanY = Math.max(maxy - miny, 90);
+    const scale = Math.min(iw / spanX, ih / spanY) * 0.86;
+    const X = (x) => L + iw / 2 + (x - centro.x) * scale;
+    const Y = (y) => T + ih / 2 - (y - centro.y) * scale;
+    const id = rxIncId();
+    const out = [];
+    out.push('<svg class="rx-inc-svg" viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="img" aria-label="Mapa de la incidencia">');
+    out.push('<rect x="' + L + '" y="' + T + '" width="' + iw + '" height="' + ih + '" rx="6" fill="#f7f9fc" stroke="#dbe2ec"/>');
+    // Cuadricula de referencia.
+    for (let i = 1; i < 6; i++) {
+        const x = L + (iw * i) / 6, y = T + (ih * i) / 6;
+        out.push('<line x1="' + x.toFixed(1) + '" y1="' + T + '" x2="' + x.toFixed(1) + '" y2="' + (T + ih) + '" stroke="#e9eef5"/>');
+        out.push('<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (L + iw) + '" y2="' + y.toFixed(1) + '" stroke="#e9eef5"/>');
+    }
+    // Traza.
+    if (m.length >= 2) {
+        const d = m.map((p) => X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join(' ');
+        out.push('<polyline points="' + d + '" fill="none" stroke="#8aa0b8" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>');
+        out.push('<circle cx="' + X(m[0].x).toFixed(1) + '" cy="' + Y(m[0].y).toFixed(1) + '" r="3.2" fill="#2e7d32"/>');
+        out.push('<circle cx="' + X(m[m.length - 1].x).toFixed(1) + '" cy="' + Y(m[m.length - 1].y).toFixed(1) + '" r="3.2" fill="#1f4e79"/>');
+    }
+    // Punto de la incidencia.
+    const lat = (inc.lat != null) ? Number(inc.lat) : lat0;
+    const lon = (inc.lon != null) ? Number(inc.lon) : lon0;
+    const px = X((lon - lon0) * 111320 * cos), py = Y((lat - lat0) * 111320);
+    out.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="15" fill="rgba(179,11,39,.13)"/>');
+    out.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="8" fill="#b30b27" stroke="#fff" stroke-width="2.5"/>');
+    out.push('<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="2.2" fill="#fff"/>');
+    // Escala (m).
+    const mPorPx = 1 / scale;
+    let barra = 50;
+    for (const cand of [50, 100, 200, 500, 1000, 2000, 5000]) {
+        const pxl = cand / mPorPx;
+        if (pxl >= 40 && pxl <= 150) { barra = cand; break; }
+        if (pxl < 40) barra = cand;
+    }
+    const pxBarra = barra / mPorPx;
+    const xb = L + 12, yb = T + ih - 10;
+    out.push('<line x1="' + xb + '" y1="' + yb + '" x2="' + (xb + pxBarra).toFixed(1) + '" y2="' + yb + '" stroke="#3b4655" stroke-width="3"/>');
+    out.push('<line x1="' + xb + '" y1="' + (yb - 4) + '" x2="' + xb + '" y2="' + (yb + 4) + '" stroke="#3b4655" stroke-width="2"/>');
+    out.push('<line x1="' + (xb + pxBarra).toFixed(1) + '" y1="' + (yb - 4) + '" x2="' + (xb + pxBarra).toFixed(1) + '" y2="' + (yb + 4) + '" stroke="#3b4655" stroke-width="2"/>');
+    out.push('<text x="' + (xb + pxBarra / 2).toFixed(1) + '" y="' + (yb - 7) + '" text-anchor="middle" font-size="9" fill="#3b4655">' + (barra >= 1000 ? (barra / 1000) + ' km' : barra + ' m') + '</text>');
+    // Norte.
+    out.push('<text x="' + (L + iw - 14) + '" y="' + (T + 16) + '" text-anchor="middle" font-size="10" font-weight="700" fill="#3b4655">N</text>');
+    out.push('<path d="M' + (L + iw - 14) + ' ' + (T + 20) + ' l-4 9 h8 z" fill="#3b4655"/>');
+    // Rotulos.
+    out.push('<text x="' + (L + 8) + '" y="' + (T - 8) + '" font-size="10" fill="#5b6776">' + (inc.zona || inc.ubi ? esc(inc.zona || inc.ubi) : 'Ubicacion de la incidencia') + '</text>');
+    out.push('<text x="' + (L + iw - 8) + '" y="' + (H - 9) + '" text-anchor="end" font-size="9" fill="#7b8797">' + lat.toFixed(5) + ', ' + lon.toFixed(5) + '</text>');
+    out.push('</svg>');
+    return out.join('');
+}
+// URL de un mapa estatico (Yandex, sin clave) con la traza y el punto de la
+// incidencia. Se usa en el correo (los clientes no dibujan SVG) y en la hoja
+// del informe; si la imagen no carga, la hoja cae al croquis SVG.
+function rxFuelMapaURL(inc, ancho, alto) {
+    if (!inc || inc.lat == null || inc.lon == null) return '';
+    const lat = Number(inc.lat), lon = Number(inc.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return '';
+    const W = Math.max(320, Math.round(Number(ancho) || 640));
+    const H = Math.max(180, Math.round(Number(alto) || 300));
+    const pts = ((inc.track || []).filter((p) => p && isFinite(Number(p.lat)) && isFinite(Number(p.lon))));
+    const muestreo = rxFuelMuestreo(pts, 25);
+    let spanX = 0, spanY = 0;
+    if (muestreo.length >= 2) {
+        let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+        muestreo.forEach((p) => {
+            const x = Number(p.lon) * 111320 * Math.cos(lat * Math.PI / 180);
+            const y = Number(p.lat) * 111320;
+            minx = Math.min(minx, x); maxx = Math.max(maxx, x);
+            miny = Math.min(miny, y); maxy = Math.max(maxy, y);
+        });
+        spanX = maxx - minx; spanY = maxy - miny;
+    }
+    const span = Math.max(spanX, spanY, 120);
+    let z = 16;
+    if (span > 400) z = 15;
+    if (span > 800) z = 14;
+    if (span > 1600) z = 13;
+    if (span > 3200) z = 12;
+    if (span > 6400) z = 11;
+    if (span > 12800) z = 10;
+    let url = 'https://static-maps.yandex.ru/1.x/?ll=' + lon.toFixed(6) + ',' + lat.toFixed(6) +
+        '&z=' + z + '&l=map&lang=es_ES&size=' + W + ',' + H +
+        '&pt=' + lon.toFixed(6) + ',' + lat.toFixed(6) + ',pm2rdm';
+    if (muestreo.length >= 2) {
+        url += '&pl=c:1F4E79,w:3,' + muestreo.map((p) => Number(p.lon).toFixed(6) + ',' + Number(p.lat).toFixed(6)).join(',');
+    }
+    return url;
+}
+
+const RX_INC_CSS = [
+    '.rx-inc-doc{background:#e9edf3;padding:10px 0;color:#1b2230;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif}',
+    '.rx-inc-hoja{background:#fff;width:190mm;min-height:273mm;margin:0 auto 12px;padding:11mm 11mm 9mm;box-sizing:border-box;box-shadow:0 2px 14px rgba(20,30,50,.14);page-break-after:always;break-after:page;position:relative;page:rxinc}',
+    '.rx-inc-hoja:last-child{page-break-after:auto;break-after:auto}',
+    '.rx-inc-combined{page-break-before:always;break-before:page}',
+    '.rx-inc-top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #b30b27;padding-bottom:6px}',
+    '.rx-inc-marca{font-size:12px;font-weight:800;letter-spacing:.14em;color:#b30b27;text-transform:uppercase}',
+    '.rx-inc-num{font-size:10px;color:#7b8797}',
+    '.rx-inc-tit{font-size:20px;margin:12px 0 2px;line-height:1.15}',
+    '.rx-inc-sub{font-size:11.5px;color:#5b6776;margin-bottom:9px}',
+    '.rx-inc-tabla{width:100%;border-collapse:collapse;font-size:11px;margin:0 0 9px}',
+    '.rx-inc-tabla th{text-align:left;color:#6b7889;font-weight:600;width:22%;padding:4px 7px;background:#f4f6fa;border:1px solid #e3e8f0}',
+    '.rx-inc-tabla td{color:#1b2230;padding:4px 7px;border:1px solid #e3e8f0}',
+    '.rx-inc-tabla td.ancho{width:28%}',
+    '.rx-inc-nota{color:#8a96a6;font-size:10px}',
+    '.rx-inc-h3{font-size:11.5px;font-weight:700;color:#3b4655;margin:10px 0 4px;text-transform:uppercase;letter-spacing:.05em}',
+    '.rx-inc-bloque{margin:0 0 4px}',
+    '.rx-inc-svg{display:block;max-width:100%;height:auto}',
+    '.rx-inc-mapa img{display:block;width:100%;height:auto;border:1px solid #dbe2ec;border-radius:6px;background:#f2f5f9}',
+    '.rx-inc-mapa-pie{font-size:8.5px;color:#9aa6b5;text-align:right;margin-top:2px}',
+    '.rx-inc-mapa-fallback{display:none}',
+    '.rx-inc-leyenda{display:flex;gap:14px;font-size:9.5px;color:#5b6776;margin-top:3px}',
+    '.rx-inc-leyenda span{display:inline-flex;align-items:center;gap:5px}',
+    '.rx-inc-leyenda i{width:10px;height:10px;border-radius:2px;display:inline-block}',
+    '.rx-inc-leyenda i.a{background:#f2f5f9;border:1px solid #dbe2ec}',
+    '.rx-inc-leyenda i.b{background:rgba(179,11,39,.22);border:1px solid #b30b27}',
+    '.rx-inc-leyenda i.c{background:#eef7f1;border:1px solid #cfe6d6}',
+    '.rx-inc-leyenda i.t{background:#8aa0b8}',
+    '.rx-inc-leyenda i.g{background:#2e7d32}',
+    '.rx-inc-vacio{border:1px dashed #c9d3e1;color:#8a96a6;font-size:11px;padding:14px;text-align:center;border-radius:6px}',
+    '.rx-inc-pie{margin-top:8px;border-top:1px solid #e3e8f0;padding-top:5px;font-size:9.5px;color:#8a96a6;display:flex;justify-content:space-between;gap:8px}',
+    '.rx-inc-pie a{color:#1f4e79;text-decoration:none}',
+    '@media print{body{background:#fff!important;margin:0!important}.rx-inc-doc{background:#fff;padding:0}.rx-inc-hoja{width:auto;min-height:0;height:273mm;margin:0;box-shadow:none;padding:0;overflow:hidden}@page{size:A4 portrait;margin:12mm}@page rxinc{size:A4 portrait;margin:12mm}}'
+].join('\n');
+function rxFuelIncidenciaHTML(inc, n, total) {
+    const ver = rxFuelVeredictoTxt(inc.veredicto);
+    const chofer = inc.chofer
+        ? esc(inc.chofer) + (inc.choferFuente === 'wialon' ? ' <span class="rx-inc-nota">(Wialon, asignacion actual)</span>' : ' <span class="rx-inc-nota">(registro local)</span>')
+        : 'Sin chofer registrado';
+    const coord = (inc.lat != null && inc.lon != null) ? (Number(inc.lat).toFixed(5) + ', ' + Number(inc.lon).toFixed(5)) : '-';
+    const osm = (inc.lat != null && inc.lon != null)
+        ? 'https://www.openstreetmap.org/?mlat=' + Number(inc.lat).toFixed(5) + '&mlon=' + Number(inc.lon).toFixed(5) + '#map=16/' + Number(inc.lat).toFixed(5) + '/' + Number(inc.lon).toFixed(5)
+        : '';
+    const gmap = (inc.lat != null && inc.lon != null)
+        ? 'https://www.google.com/maps?q=' + Number(inc.lat).toFixed(5) + ',' + Number(inc.lon).toFixed(5)
+        : '';
+    const num = 'Incidencia ' + n + (total ? ' de ' + total : '');
+    const mapUrl = rxFuelMapaURL(inc, 640, 300);
+    const onerr = "this.style.display='none';var f=this.parentNode.querySelector('.rx-inc-mapa-fallback');if(f)f.style.display='block'";
+    const mapaHtml = mapUrl
+        ? ('<div class="rx-inc-mapa"><img src="' + esc(mapUrl) + '" alt="Mapa de la incidencia" loading="lazy" onerror="' + onerr + '">' +
+            '<div class="rx-inc-mapa-fallback" style="display:none">' + rxFuelMapaSVG(inc) + '</div>' +
+            '<div class="rx-inc-mapa-pie">Mapa \u00a9 Yandex</div></div>')
+        : rxFuelMapaSVG(inc);
+    return '<section class="rx-inc-hoja">' +
+        '<div class="rx-inc-top"><div class="rx-inc-marca">Rondo \u00b7 Combustible</div><div class="rx-inc-num">' + num + '</div></div>' +
+        '<h2 class="rx-inc-tit">' + esc(inc.eco || 'Unidad') + ' \u00b7 ' + esc(ver) + '</h2>' +
+        '<div class="rx-inc-sub">' + rxFuelFechaTxt(inc.t) + ' ' + rxFuelHoraTxt(inc.t) + ' \u00b7 ' + rxIncN(inc.litros) + ' L \u00b7 ' +
+        (inc.puntaje != null ? 'confianza ' + inc.puntaje + '/7' : 'sin puntaje') + '</div>' +
+        '<table class="rx-inc-tabla">' +
+        '<tr><th>Vehiculo</th><td>' + esc(inc.eco || '-') + '</td><th>Fecha</th><td>' + rxFuelFechaTxt(inc.t) + '</td></tr>' +
+        '<tr><th>Hora</th><td>' + rxFuelHoraTxt(inc.t) + '</td><th>Incidencia</th><td>' + esc(ver) + '</td></tr>' +
+        '<tr><th>Datos de la incidencia</th><td colspan="3">' + esc(rxFuelIncidenciaDatos(inc)) + '</td></tr>' +
+        '<tr><th>Chofer</th><td>' + chofer + '</td><th>Zona</th><td>' + esc(inc.zona || inc.ubi || '-') + '</td></tr>' +
+        '<tr><th>Coordenadas</th><td>' + coord + '</td><th>Fuente</th><td>' + (inc.fuente === 'plataforma' ? 'Informe de la plataforma' : 'Sensor de nivel') + '</td></tr>' +
+        '</table>' +
+        '<div class="rx-inc-bloque"><div class="rx-inc-h3">Nivel de combustible (litros): antes, durante y despues</div>' + rxFuelGraficaSVG(inc) +
+        '<div class="rx-inc-leyenda"><span><i class="a"></i>Antes</span><span><i class="b"></i>Durante la perdida</span><span><i class="c"></i>Despues</span></div></div>' +
+        '<div class="rx-inc-bloque"><div class="rx-inc-h3">Mapa de la incidencia</div>' + mapaHtml +
+        '<div class="rx-inc-leyenda"><span><i class="b"></i>Punto de la incidencia</span><span><i class="t"></i>Recorrido de la unidad</span><span><i class="g"></i>Inicio / fin de la traza</span></div></div>' +
+        '<div class="rx-inc-pie"><span>' + (osm ? '<a href="' + osm + '">OpenStreetMap</a> \u00b7 <a href="' + gmap + '">Google Maps</a>' : '') + '</span>' +
+        '<span>Generado por Rondo \u00b7 documento de solo lectura</span></div>' +
+        '</section>';
+}
+function rxFuelIncidenciasHTML(incs, opts) {
+    const lista = (incs || []).filter((x) => x);
+    if (!lista.length) return '';
+    const o = opts || {};
+    const portada = o.portada ? ('<section class="rx-inc-hoja"><div class="rx-inc-top"><div class="rx-inc-marca">Rondo \u00b7 Combustible</div><div class="rx-inc-num">' + lista.length + ' incidencia(s)</div></div>' +
+        '<h2 class="rx-inc-tit">Incidencias de combustible</h2>' +
+        '<div class="rx-inc-sub">' + esc(o.subtitulo || '') + '</div>' +
+        '<p style="font-size:12px;color:#3b4655;line-height:1.6">Este documento incluye una hoja por incidencia con el vehiculo, la fecha y hora, el tipo de incidencia, los datos medidos, el chofer registrado, la grafica del nivel antes/durante/despues y el mapa del punto.</p>' +
+        '<p style="font-size:10px;color:#8a96a6">Generado por Rondo el ' + rxFuelFechaTxt(Date.now() / 1000) + ' ' + rxFuelHoraTxt(Date.now() / 1000) + '.</p>' +
+        '</section>') : '';
+    return '<style>' + RX_INC_CSS + '</style><div class="rx-inc-doc">' + portada +
+        lista.map((inc, i) => rxFuelIncidenciaHTML(inc, i + 1, lista.length)).join('') + '</div>';
+}
+/* === END: fuel-detalle === */
 async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
     const t0 = Date.now();
     const lista = (unidades || []).slice(0, RX_FUEL_MAX_U);
     const filas = [];
+    const incidencias = [];
     const sensores = [];
     const errores = [];
     let conSensor = 0, sinSensor = 0, hechas = 0, fallos = 0;
@@ -15778,6 +16218,16 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
                 verTxt
             ]);
             if (filas.length >= RX_FUEL_MAX_EV) break;
+            // v8.17: detalle (serie + traza + chofer) para la grafica, el mapa
+            // y el correo. Las muestras ya estan en memoria: no cuesta una
+            // peticion extra.
+            if (incidencias.length < RX_FUEL_DET_MAX) {
+                let placa = '';
+                try { const inf = (typeof parseUnitName === 'function') ? parseUnitName(raw) : null; placa = (inf && inf.placa) || ''; } catch (_) { placa = ''; }
+                incidencias.push(rxFuelDetalleMuestras(u.eco || String(u.id), u.id, e, muestras, {
+                    ubi: rxFuelZona(e.lat, e.lon), placa: placa, fuente: 'sensor'
+                }));
+            }
         }
         hechas++;
         if (onProg) onProg(hechas, lista.length, filas.length, u.eco);
@@ -15794,12 +16244,15 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
     const tablas = [];
     if (filas.length) tablas.push({ idx: 0, name: 'perdidas', label: 'Perdidas', cols: RX_FUEL_COLS.slice(), filas: filas });
     tablas.push({ idx: tablas.length, name: 'sensores', label: 'Sensores', cols: RX_FUEL_SENS_COLS.slice(), filas: sensores });
+    // Orden de las incidencias: igual que la tabla (mas reciente primero).
+    incidencias.sort((a, b) => b.t - a.t);
     // Tabla activa: las perdidas si las hay; si no, el diagnostico.
     const activa = filas.length ? { cols: RX_FUEL_COLS.slice(), filas: filas } : { cols: RX_FUEL_SENS_COLS.slice(), filas: sensores };
     return {
         cols: activa.cols,
         filas: activa.filas,
         tablas: tablas,
+        incidencias: incidencias, incidenciasTotal: filas.length,
         trozos: 0, hechos: hechas, objetos: lista.length, alcance: 'fuel',
         fallos: errores.length, errores: errores, cacheados: 0, lleno: false,
         conSensor: conSensor, sinSensor: sinSensor, sensoresFallo: fallos, ms: Date.now() - t0
@@ -16388,6 +16841,42 @@ async function rxFuelCorrePlataforma(tpl, unidades, desde, hasta, def, onProg, t
     // Recuperacion: descarta lo que vuelve a subir al nivel (desniveles,
     // movimiento del tanque o trasvase entre los dos depositos).
     const recup = await rxFuelAplicaRecuperacion(an, conf, token);
+    // v8.17: detalle de cada incidencia para las hojas (grafica + mapa + chofer).
+    // Se baja una ventana corta por evento con el mismo lector del informe; el
+    // tope evita que un informe de cientos de eventos dispare cientos de llamadas
+    // sin control (RX_FUEL_DET_MAX).
+    const incidencias = [];
+    try {
+        const porId = {};
+        (unidades || []).forEach((o) => {
+            const raw = o && (o.u || o);
+            if (o && o.id != null) porId[String(o.id)] = raw;
+        });
+        for (const e of (an.rel || []).slice(0, RX_FUEL_DET_MAX)) {
+            if (token && token.cancelado) break;
+            const uid = Number(e.uid);
+            if (!uid || !e.ms0) continue;
+            const raw = porId[String(e.uid)] || null;
+            let sens = raw && (raw.sens || raw.sensors);
+            if (typeof sens === 'string') { try { sens = JSON.parse(sens); } catch (_) { sens = null; } }
+            const t0 = Math.floor((e.ms0 - 3600000) / 1000);
+            const t1 = Math.floor(((e.ms1 || e.ms0) + 5400000) / 1000);
+            let msgs = [];
+            try { msgs = await rxFuelFetch(uid, t0, t1, token); } catch (_) { continue; }
+            const claves = rxFuelClaves(sens);
+            const muestras = [];
+            for (const m of msgs) { const x = rxFuelMsg(m, sens, claves); if (x) muestras.push(x); }
+            incidencias.push(rxFuelDetalleMuestras(e.eco, uid, {
+                desde: e.ms0 / 1000, hasta: (e.ms1 || e.ms0) / 1000,
+                litros: e.litros, min: e.durSeg ? e.durSeg / 60 : 0,
+                lat: e.lat, lon: e.lon, nivelIni: e.iniNiv, nivelFin: e.finNiv,
+                veredicto: (e.cls && e.cls.veredicto) || '',
+                puntaje: (e.cls && e.cls.puntaje != null) ? e.cls.puntaje : null,
+                firme: e.cls ? !!e.cls.firme : true
+            }, muestras, { ubi: e.ubi, fuente: 'plataforma' }));
+        }
+    } catch (_) { /* noop */ }
+    incidencias.sort((a, b) => b.t - a.t);
     const coma = rxFuelUsaComa(evs);
     const filasRel = an.rel.map((e) => rxFuelFilaDesc(e, coma));
     const filasDesc = an.desc.map((e) => rxFuelFilaDesc(e, coma));
@@ -16405,7 +16894,8 @@ async function rxFuelCorrePlataforma(tpl, unidades, desde, hasta, def, onProg, t
         conSensor: rec.conDatos, sinSensor: rec.objetos - rec.conDatos, ms: Date.now() - t0,
         robos: an.robos, sospechas: an.sospechas, descartados: an.desc.length,
         litrosRobo: an.litrosRobo, lugares: lug.length, crudos: an.crudos, unidos: an.unidos,
-        recuperados: recup.n, recuperacionTruncada: recup.truncado, analisis: an
+        recuperados: recup.n, recuperacionTruncada: recup.truncado, analisis: an,
+        incidencias: incidencias, incidenciasTotal: (an.rel || []).length
     };
 }
 // Unidades a barrer cuando el alcance es "toda la flota". Conserva la
@@ -16960,6 +17450,11 @@ function abrirInformesPlantilla(origen) {
                     '<span class="rondo-usym">' + UIS.csv + '</span><b>CSV</b><i>' + (RX_INF.vista === 'unidad' ? 'por unidad' : 'evento a evento') + '</i></button>' +
                     '<button type="button" class="rgi-btn" id="rgi-md"' + dis + ' title="Texto para pegar">' +
                     '<span class="rondo-usym">' + UIS.copy + '</span><b>Markdown</b><i>texto para pegar</i></button>' +
+                    ((esFuel && RX_INF.incidencias && RX_INF.incidencias.length)
+                        ? '<button type="button" class="rgi-btn" id="rgi-incidencias"' + dis + ' title="Una hoja por incidencia con grafica y mapa">' +
+                          '<span class="rondo-usym">' + UIS.riesgo + '</span><b>Incidencias</b><i>' +
+                          RX_INF.incidencias.length + ' hoja(s)</i></button>'
+                        : '') +
                     ((esCarn && RX_CARN.res && RX_CARN.res.puntos && RX_CARN.res.puntos.length)
                         ? '<button type="button" class="rgi-btn" id="rgi-carn-csv"' + dis + ' title="Perdidas y llegadas de cada punto en un solo archivo">' +
                           '<span class="rondo-usym">' + UIS.csv + '</span><b>Datos por punto</b><i>p\u00e9rdidas y llegadas</i></button>' +
@@ -17175,6 +17670,9 @@ function abrirInformesPlantilla(origen) {
                 RX_INF.cols = res.cols || [];
                 RX_INF.filas = res.filas || [];
                 RX_INF.tablas = res.tablas || [];
+                // v8.17: detalle por incidencia (serie, traza, chofer) para las
+                // hojas con grafica y mapa, la vista y el PDF.
+                RX_INF.incidencias = Array.isArray(res.incidencias) ? res.incidencias : [];
                 RX_INF.tablaSel = (RX_INF.tablas[0] && RX_INF.tablas[0].idx != null) ? RX_INF.tablas[0].idx : null;
                 // Las unidades y las columnas de un informe nuevo no tienen
                 // por que ser las del anterior: se limpia la seleccion.
@@ -17278,8 +17776,22 @@ function abrirInformesPlantilla(origen) {
                         else adviceWarn('Sin geocercas nuevas', 'No se pudo crear ninguna (l\u00edmite de geocercas de la app o puntos ya creados).');
                         return;
                     }
-                    if (btn.id === 'rgi-pdf' && RX_INF.tpl && RX_INF.tpl.carnada && RX_CARN.res) {
-                        try {
+                    if (btn.id === 'rgi-incidencias') {
+                        if (!RX_INF.incidencias || !RX_INF.incidencias.length) {
+                            adviceWarn('Sin incidencias', 'Ejecuta primero el informe de combustible.');
+                            return;
+                        }
+                        const sub = ((RX_INF.tpl && RX_INF.tpl.nombre) || 'Perdida de combustible') +
+                            (RX_INF.desde || RX_INF.hasta ? (' \u00b7 ' + (RX_INF.desde || '') + ' \u2192 ' + (RX_INF.hasta || 'hoy')) : '');
+                        abrirDialogo({
+                            titulo: 'Incidencias de combustible',
+                            icon: UIS.riesgo,
+                            html: rxFuelIncidenciasHTML(RX_INF.incidencias, { portada: true, subtitulo: sub }),
+                            okText: 'Cerrar', cancel: false, ancho: 940
+                        });
+                        return;
+                    }
+                    if (btn.id === 'rgi-pdf' && RX_INF.tpl && RX_INF.tpl.carnada && RX_CARN.res) {                        try {
                             rxImprimirHTML(carnHTML(RX_CARN.res));
                             advice('Reporte listo', 'Elige "Guardar como PDF" en el di\u00e1logo de impresi\u00f3n.');
                         } catch (e) {
@@ -17304,7 +17816,8 @@ function abrirInformesPlantilla(origen) {
                                     mapa: rxInfMapaHTML(v, 660, 240),
                                     meta: Object.assign({}, v.meta, { unidades: v.unidades }),
                                     resumen: rxInfResumenLinea(v),
-                                    esFuel: rxFuelEsTpl(RX_INF.tpl)
+                                    esFuel: rxFuelEsTpl(RX_INF.tpl),
+                                    incidenciasHtml: rxFuelEsTpl(RX_INF.tpl) ? rxFuelIncidenciasHTML(RX_INF.incidencias) : ''
                                 }));
                                 advice('Reporte listo', 'Elige "Guardar como PDF" en el di\u00e1logo de impresi\u00f3n.');
                             } catch (e) {
@@ -21927,13 +22440,27 @@ function combVivoAvisa(item, cfg) {
     try { if (typeof rxFuelZona === 'function') zona = rxFuelZona(e.lat, e.lon) || ''; } catch (_) { zona = ''; }
     const litros = Math.round(combNum(e.delta) * 10) / 10;
     const detalle = (e.detalle || '') + (zona ? ' \u00b7 ' + zona : '');
+    // v8.17: detalle de la incidencia para el correo (serie + traza + chofer).
+    // El buffer ya esta en memoria: no hay peticion extra.
+    let incidencia = null;
+    try {
+        const st0 = combVivoEstado();
+        const bruto = st0.buf[info.clave] || [];
+        if (bruto.length && typeof rxFuelDetalleMuestras === 'function') {
+            const muestras = bruto.map((m) => ({ t: m.t, fuel: m.nivel, lat: m.lat, lon: m.lon, s: m.s, motor: m.motor }));
+            incidencia = rxFuelDetalleMuestras(info.eco, info.id, e, muestras, {
+                ubi: zona, placa: info.placa, fuente: 'sensor'
+            });
+        }
+    } catch (_) { incidencia = null; }
     try {
         pushAlert({
             regla: 'combustible', sev: 'critico', clave: info.clave, eco: info.eco,
             titulo: 'Robo de combustible \u00b7 ' + etq,
             detalle: detalle,
             hablar: 'Posible robo de combustible en ' + etq + ': ' + litros + ' litros.',
-            lat: e.lat, lon: e.lon, zona: zona, icono: 'riesgo'
+            lat: e.lat, lon: e.lon, zona: zona, icono: 'riesgo',
+            incidencia: incidencia
         });
     } catch (_) { /* noop */ }
     const st = combVivoEstado();
@@ -22104,55 +22631,183 @@ function correoMapa(item) {
         google: 'https://www.google.com/maps?q=' + lat.toFixed(5) + ',' + lon.toFixed(5)
     };
 }
-function correoTexto(item, cfg) {
+function correoFechaHora(t) {
+    try {
+        const d = new Date((Number(t) || 0) * 1000);
+        const p2 = (x) => (x < 10 ? '0' + x : String(x));
+        const fecha = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+        const hora = p2(d.getHours()) + ':' + p2(d.getMinutes());
+        return { fecha: fecha, hora: hora, texto: fecha + ' ' + hora };
+    } catch (_) { return { fecha: '-', hora: '-', texto: '-' }; }
+}
+function correoHoraEtiqueta(t) {
+    try {
+        const d = new Date((Number(t) || 0) * 1000);
+        const p2 = (x) => (x < 10 ? '0' + x : String(x));
+        return p2(d.getHours()) + ':' + p2(d.getMinutes());
+    } catch (_) { return ''; }
+}
+// Campos que pide el correo: vehiculo, fecha, hora, incidencia, datos y chofer.
+// Si llega el detalle de la incidencia (62 lo recibe del vivo o del informe) se
+// usa; si no, se cae al texto del aviso.
+function correoCampos(item, inc) {
     const i = item || {};
-    const m = correoMapa(i);
-    const lineas = [
-        'Rondo · Alerta de flota',
-        correoFecha(i.ts),
-        '',
-        'Titulo: ' + (i.titulo || '-'),
-        'Severidad: ' + (CORREO_SEV_TXT[i.sev] || i.sev || '-'),
-        'Unidad: ' + (i.eco || '-'),
-        'Regla: ' + (i.regla || '-'),
-        'Detalle: ' + (i.detalle || '-')
-    ];
-    if (i.zona) lineas.push('Zona: ' + i.zona);
-    if (m) {
-        lineas.push('Coordenadas: ' + m.lat.toFixed(5) + ', ' + m.lon.toFixed(5));
-        lineas.push('Mapa: ' + m.osm);
-        lineas.push('Google Maps: ' + m.google);
+    const x = inc || null;
+    const ts = (x && x.t != null) ? x.t : (i.ts ? i.ts / 1000 : 0);
+    const fh = correoFechaHora(ts);
+    let ver = '';
+    if (x && x.veredicto) {
+        ver = (typeof rxFuelVeredictoTxt === 'function') ? rxFuelVeredictoTxt(x.veredicto) : String(x.veredicto);
     }
+    if (!ver) ver = i.titulo || 'Alerta de flota';
+    let datos = '';
+    if (x && typeof rxFuelIncidenciaDatos === 'function') {
+        try { datos = rxFuelIncidenciaDatos(x); } catch (_) { datos = ''; }
+    }
+    if (!datos) datos = i.detalle || '';
+    let chofer = (x && x.chofer) ? x.chofer : '';
+    let fuente = (x && x.choferFuente) ? x.choferFuente : '';
+    if (!chofer && typeof rxChoferDe === 'function') {
+        try {
+            const c = rxChoferDe(i.eco, ts);
+            if (c && c.nombre) { chofer = c.nombre; fuente = c.fuente; }
+        } catch (_) { /* noop */ }
+    }
+    const lat = (x && x.lat != null) ? x.lat : i.lat;
+    const lon = (x && x.lon != null) ? x.lon : i.lon;
+    return {
+        vehiculo: (x && x.eco) || i.eco || '-',
+        fecha: fh.fecha, hora: fh.hora,
+        incidencia: ver, datos: datos,
+        chofer: chofer || 'Sin chofer registrado', choferFuente: fuente,
+        zona: (x && (x.zona || x.ubi)) || i.zona || '',
+        lat: (lat != null && isFinite(Number(lat))) ? Number(lat) : null,
+        lon: (lon != null && isFinite(Number(lon))) ? Number(lon) : null,
+        fuente: (x && x.fuente) || ''
+    };
+}
+// Grafica del correo como imagen (QuickChart, gratis y sin clave): los clientes
+// de correo no dibujan SVG. La franja roja marca el escalon.
+function correoChartURL(inc) {
+    const s = ((inc && inc.serie) || []).filter((p) => p && isFinite(Number(p.n)));
+    if (s.length < 2) return '';
+    const labels = s.map((p) => correoHoraEtiqueta(p.t));
+    const data = s.map((p) => Math.round(Number(p.n) * 10) / 10);
+    let i0 = 0, i1 = labels.length - 1;
+    const cerca = (t) => {
+        let best = Infinity, idx = 0;
+        s.forEach((p, i) => { const d = Math.abs(p.t - t); if (d < best) { best = d; idx = i; } });
+        return idx;
+    };
+    if (inc.t != null) i0 = cerca(inc.t);
+    if (inc.t1 != null) i1 = Math.max(i0, cerca(inc.t1));
+    const cfg = {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Nivel (L)', data: data, borderColor: '#1f4e79',
+                backgroundColor: 'rgba(31,78,121,.08)', fill: true,
+                pointRadius: 0, borderWidth: 2, tension: 0.15
+            }]
+        },
+        options: {
+            legend: { display: false },
+            plugins: {
+                title: { display: true, text: 'Nivel de combustible (L): antes / durante / despues', font: { size: 12 } },
+                annotation: {
+                    annotations: {
+                        perdida: { type: 'box', xMin: i0, xMax: i1, backgroundColor: 'rgba(179,11,39,.12)', borderColor: 'rgba(179,11,39,.55)', borderWidth: 1 },
+                        inicio: { type: 'line', scaleID: 'x', value: i0, borderColor: '#b30b27', borderWidth: 1.5, borderDash: [5, 3] }
+                    }
+                }
+            },
+            scales: {
+                y: { ticks: { font: { size: 9 } } },
+                x: { ticks: { autoSkip: true, maxTicksLimit: 6, font: { size: 9 } } }
+            }
+        }
+    };
+    return 'https://quickchart.io/chart?w=640&h=240&bkg=white&c=' + encodeURIComponent(JSON.stringify(cfg));
+}
+function correoMapaURL(inc) {
+    try {
+        if (inc && typeof rxFuelMapaURL === 'function') return rxFuelMapaURL(inc, 600, 280);
+    } catch (_) { /* noop */ }
+    return '';
+}
+function correoTexto(item, cfg, inc) {
+    const c = correoCampos(item, inc);
+    const lineas = [
+        'Rondo \u00b7 Alerta de flota',
+        c.fecha + ' ' + c.hora,
+        '',
+        'Vehiculo: ' + c.vehiculo,
+        'Fecha: ' + c.fecha,
+        'Hora: ' + c.hora,
+        'Incidencia: ' + c.incidencia,
+        'Datos de la incidencia: ' + c.datos,
+        'Chofer: ' + c.chofer +
+            (c.choferFuente === 'local' ? ' (registro local)' : (c.choferFuente === 'wialon' ? ' (Wialon, actual)' : ''))
+    ];
+    if (c.zona) lineas.push('Zona: ' + c.zona);
+    if (c.lat != null && c.lon != null) {
+        lineas.push('Coordenadas: ' + c.lat.toFixed(5) + ', ' + c.lon.toFixed(5));
+        lineas.push('Mapa: https://www.openstreetmap.org/?mlat=' + c.lat.toFixed(5) + '&mlon=' + c.lon.toFixed(5) + '#map=16/' + c.lat.toFixed(5) + '/' + c.lon.toFixed(5));
+    }
+    const ch = correoChartURL(inc);
+    const mp = correoMapaURL(inc);
+    if (ch) lineas.push('', 'Grafica: ' + ch);
+    if (mp) lineas.push('Mapa: ' + mp);
     lineas.push('', 'Generado por Rondo. Correo automatico, no responder.');
     return lineas.join('\n');
 }
+// Escapa valores para el HTML del correo (incluye comillas para atributos).
 function correoEsc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[ch]));
 }
-function correoHtml(item, cfg) {
-    const i = item || {};
-    const m = correoMapa(i);
-    const fila = (k, v) => '<tr><td style="padding:6px 10px;color:#667;border-bottom:1px solid #e6e8ee;white-space:nowrap">' +
+function correoHtml(item, cfg, inc) {
+    const c = correoCampos(item, inc);
+    const ch = correoChartURL(inc);
+    const mp = correoMapaURL(inc);
+    const fila = (k, v) => '<tr><td style="padding:6px 10px;color:#667;border-bottom:1px solid #e6e8ee;white-space:nowrap;vertical-align:top">' +
         correoEsc(k) + '</td><td style="padding:6px 10px;color:#1b2230;border-bottom:1px solid #e6e8ee">' + correoEsc(v || '-') + '</td></tr>';
-    let h = '<div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto">' +
+    const nota = (c.choferFuente === 'local') ? ' (registro local)' : ((c.choferFuente === 'wialon') ? ' (Wialon, actual)' : '');
+    let h = '<div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:680px;margin:0 auto">' +
         '<div style="background:#b30b27;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0">' +
-        '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.85">Rondo · Alerta de flota</div>' +
-        '<div style="font-size:20px;font-weight:700;margin-top:4px">' + correoEsc(i.titulo || 'Alerta') + '</div>' +
-        '<div style="font-size:13px;opacity:.9;margin-top:2px">' + correoEsc(correoFecha(i.ts)) + '</div></div>' +
+        '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.85">Rondo \u00b7 Alerta de flota</div>' +
+        '<div style="font-size:20px;font-weight:700;margin-top:4px">' + correoEsc(c.incidencia) + '</div>' +
+        '<div style="font-size:13px;opacity:.9;margin-top:2px">' + correoEsc(c.vehiculo + ' \u00b7 ' + c.fecha + ' ' + c.hora) + '</div></div>' +
         '<table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e8ee;border-top:0">' +
-        fila('Severidad', CORREO_SEV_TXT[i.sev] || i.sev) +
-        fila('Unidad', i.eco) +
-        fila('Regla', i.regla) +
-        fila('Detalle', i.detalle) +
-        (i.zona ? fila('Zona', i.zona) : '') +
-        (m ? fila('Coordenadas', m.lat.toFixed(5) + ', ' + m.lon.toFixed(5)) : '') +
+        fila('Vehiculo', c.vehiculo) +
+        fila('Fecha', c.fecha) +
+        fila('Hora', c.hora) +
+        fila('Incidencia', c.incidencia) +
+        fila('Datos de la incidencia', c.datos) +
+        fila('Chofer', c.chofer + nota) +
+        (c.zona ? fila('Zona', c.zona) : '') +
+        (c.lat != null && c.lon != null ? fila('Coordenadas', c.lat.toFixed(5) + ', ' + c.lon.toFixed(5)) : '') +
         '</table>';
-    if (m) {
-        h += '<div style="padding:14px 0;text-align:center">' +
-            '<a href="' + correoEsc(m.osm) + '" style="display:inline-block;background:#b30b27;color:#fff;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Ver en el mapa</a>' +
-            '<a href="' + correoEsc(m.google) + '" style="display:inline-block;background:#eef1f6;color:#1b2230;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Google Maps</a>' +
+    if (ch) {
+        h += '<div style="padding:14px 0 4px">' +
+            '<div style="font-size:12px;font-weight:700;color:#3b4655;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Nivel de combustible: antes, durante y despues</div>' +
+            '<img src="' + correoEsc(ch) + '" alt="Grafica del nivel de combustible antes, durante y despues" style="width:100%;max-width:640px;border:1px solid #e6e8ee;border-radius:6px;background:#fff">' +
+            '</div>';
+    }
+    if (mp) {
+        h += '<div style="padding:8px 0 4px">' +
+            '<div style="font-size:12px;font-weight:700;color:#3b4655;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Mapa de la incidencia</div>' +
+            '<img src="' + correoEsc(mp) + '" alt="Mapa de la incidencia" style="width:100%;max-width:600px;border:1px solid #e6e8ee;border-radius:6px;background:#fff">' +
+            '</div>';
+    }
+    if (c.lat != null && c.lon != null) {
+        const osm = 'https://www.openstreetmap.org/?mlat=' + c.lat.toFixed(5) + '&mlon=' + c.lon.toFixed(5) + '#map=16/' + c.lat.toFixed(5) + '/' + c.lon.toFixed(5);
+        const gm = 'https://www.google.com/maps?q=' + c.lat.toFixed(5) + ',' + c.lon.toFixed(5);
+        h += '<div style="padding:12px 0;text-align:center">' +
+            '<a href="' + correoEsc(osm) + '" style="display:inline-block;background:#b30b27;color:#fff;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Ver en OpenStreetMap</a>' +
+            '<a href="' + correoEsc(gm) + '" style="display:inline-block;background:#eef1f6;color:#1b2230;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Google Maps</a>' +
             '</div>';
     }
     h += '<div style="font-size:11px;color:#889;text-align:center;padding-top:6px">Generado por Rondo. Correo automatico, no responder.</div></div>';
@@ -22174,8 +22829,7 @@ function correoConfig() {
         asuntoPrefijo: String(c.asuntoPrefijo || '[Rondo]')
     };
 }
-// Payload de Brevo: una sola peticion para todos los destinatarios.
-function correoPayloadBrevo(cfg, item) {
+function correoPayloadBrevo(cfg, item, inc) {
     const c = cfg || {};
     const to = correoDestinatarios(c.destinatarios).map((email) => ({ email: email }));
     return {
@@ -22189,13 +22843,12 @@ function correoPayloadBrevo(cfg, item) {
             sender: { name: String(c.nombreRemitente || 'Rondo'), email: String(c.remitente || '') },
             to: to,
             subject: correoAsunto(item, c),
-            htmlContent: correoHtml(item, c),
-            textContent: correoTexto(item, c)
+            htmlContent: correoHtml(item, c, inc),
+            textContent: correoTexto(item, c, inc)
         }
     };
 }
-// Payload de FormSubmit: un envio por destinatario (su API acepta uno solo).
-function correoPayloadFormSubmit(cfg, item, destinatario) {
+function correoPayloadFormSubmit(cfg, item, destinatario, inc) {
     const c = cfg || {};
     const to = String(destinatario || '');
     return {
@@ -22205,7 +22858,7 @@ function correoPayloadFormSubmit(cfg, item, destinatario) {
             name: String(c.nombreRemitente || 'Rondo'),
             email: String(c.remitente || to),
             _subject: correoAsunto(item, c),
-            message: correoTexto(item, c),
+            message: correoTexto(item, c, inc),
             _template: 'table',
             _captcha: 'false'
         }
@@ -22228,14 +22881,14 @@ function correoRecortaError(res) {
     return t ? t.slice(0, 220) : ((res && res.status) ? ('HTTP ' + res.status) : 'sin respuesta');
 }
 // Envia UNA alerta con el proveedor configurado. Devuelve {ok, status, error}.
-async function correoEnvia(item, cfg) {
+async function correoEnvia(item, cfg, inc) {
     const c = cfg || correoConfig();
     const dest = correoDestinatarios(c.destinatarios);
     if (!dest.length) return { ok: false, status: 0, error: 'sin destinatarios validos' };
     if (c.proveedor === 'brevo') {
         if (!c.apiKey) return { ok: false, status: 0, error: 'falta la API key de Brevo' };
         if (!c.remitente) return { ok: false, status: 0, error: 'falta el remitente verificado en Brevo' };
-        const p = correoPayloadBrevo(c, item);
+        const p = correoPayloadBrevo(c, item, inc);
         const res = await httpRequest({
             url: p.url, method: 'POST', headers: p.headers,
             body: JSON.stringify(p.body), timeoutMs: 20000
@@ -22246,7 +22899,7 @@ async function correoEnvia(item, cfg) {
     let error = '';
     let status = 0;
     for (const to of dest) {
-        const p = correoPayloadFormSubmit(c, item, to);
+        const p = correoPayloadFormSubmit(c, item, to, inc);
         const res = await httpRequest({
             url: p.url, method: 'POST', headers: p.headers,
             body: JSON.stringify(p.body), timeoutMs: 20000
@@ -22269,11 +22922,11 @@ async function correoProcesa() {
         while (st.cola.length) {
             const t = st.cola.shift();
             let res = null;
-            try { res = await correoEnvia(t.item, t.cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+            try { res = await correoEnvia(t.item, t.cfg, t.incidencia); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
             if (res && res.ok) { st.ultimoOk = Date.now(); st.ultimoError = ''; }
             else {
                 // Un reintento inmediato: la mayoria de fallos son de red.
-                try { res = await correoEnvia(t.item, t.cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+                try { res = await correoEnvia(t.item, t.cfg, t.incidencia); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
                 if (res && res.ok) { st.ultimoOk = Date.now(); st.ultimoError = ''; }
                 else { st.ultimoError = (res && res.error) || 'no se pudo enviar'; }
             }
@@ -22283,7 +22936,7 @@ async function correoProcesa() {
     }
 }
 // Punto de entrada desde pushAlert. Filtra, cuenta el tope por hora y encola.
-function correoAlerta(item) {
+function correoAlerta(item, incidencia) {
     let cfg = null;
     try { cfg = correoConfig(); } catch (_) { return false; }
     if (!correoDebe(item, cfg)) return false;
@@ -22295,7 +22948,7 @@ function correoAlerta(item) {
         return false;
     }
     st.enviados.push(ahora);
-    st.cola.push({ item: item, cfg: cfg });
+    st.cola.push({ item: item, incidencia: incidencia || null, cfg: cfg });
     if (st.cola.length > CORREO_MAX_COLA) st.cola.shift();
     correoProcesa();
     return true;

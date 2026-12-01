@@ -9,9 +9,14 @@ propios y sin salir del navegador.
 - Solo las alertas que superan el **filtro de reglas** y la **severidad minima**
   configuradas.
 - Por defecto: **solo robo de combustible** y severidad **alta**.
-- El correo incluye: titulo, severidad, unidad, regla, detalle (litros,
-  duracion, niveles, tanques, motor y confianza), zona y coordenadas con enlaces
-  a OpenStreetMap y Google Maps.
+- El correo incluye: **vehiculo, fecha, hora, incidencia, datos de la
+  incidencia y chofer**, ademas de zona y coordenadas.
+- Para el robo de combustible se adjuntan como imagenes la **grafica del nivel
+  antes/durante/despues** (QuickChart) y el **mapa de la incidencia** (mapa
+  estatico), con enlaces a OpenStreetMap y Google Maps.
+- El **chofer** sale del registro local de Ajustes > Avisos > Choferes (la
+  cuenta de Wialon de esta flota no tiene conductores). Si no hay registro,
+  dice `Sin chofer registrado`.
 - Hay un **tope por hora** (20 por defecto) para no inundar el buzon. Si se
   alcanza, la alerta sigue en el panel pero no se envia.
 

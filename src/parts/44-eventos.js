@@ -675,6 +675,7 @@
                     : (est && est.ultimoOk ? ('Último envío: ' + new Date(est.ultimoOk).toLocaleString()) : '');
                 cCorEst.style.color = est && est.ultimoError ? 'var(--rondo-bad, #b30b27)' : 'var(--rondo-fg-dim)';
             }
+            const cChof = byId('c-choferes'); if (cChof) cChof.value = APP.config.choferes || '';
             g('c-voz').checked = !!APP.config.voice;
             g('c-voz-lang').value = APP.config.voiceLang || 'es-MX';
             g('c-voz-motor').value = APP.config.vozMotor || 'web';
@@ -1039,6 +1040,7 @@
             const cCorRegEl = byId('c-correo-reglas'); if (cCorRegEl) cf.correo.reglas = cCorRegEl.value || 'combustible';
             const cCorSevEl = byId('c-correo-sev'); if (cCorSevEl) cf.correo.sevMin = cCorSevEl.value || 'alto';
             const cCorMaxEl = byId('c-correo-max'); if (cCorMaxEl) cf.correo.maxHora = clamp(isoNum(cCorMaxEl.value, cf.correo.maxHora), 1, 200);
+            const cChofEl = byId('c-choferes'); if (cChofEl) cf.choferes = String(cChofEl.value || '').slice(0, 20000);
             // Texto del boton Probar voz (truncado a 180 chars por el input).
             const vozTestEl = byId('c-voz-test-text');
             if (vozTestEl) cf.vozTest = String(vozTestEl.value || '').trim().slice(0, 180) || DEFAULTS.vozTest;
