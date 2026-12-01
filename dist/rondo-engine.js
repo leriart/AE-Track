@@ -1855,6 +1855,9 @@ ta.value = '';
         APP.historial.unshift(item);
         if (APP.historial.length > 300) APP.historial.length = 300;
         writeSession(SS.hist, APP.historial);
+        // v8.16: correo inmediato (la cola y los filtros viven en 62). Va
+        // antes del toast para que un fallo de correo no retrase el aviso.
+        try { if (typeof correoAlerta === 'function') correoAlerta(item); } catch (_) { /* noop */ }
 
         const nivel = pickSeverity(item.sev);
         const minNivel = pickSeverity(APP.config.severidadMin);

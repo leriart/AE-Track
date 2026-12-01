@@ -856,61 +856,74 @@ function combPasos(muestras, opts) {
     const paso = o.paso;
     const out = [];
     const med = (arr) => combMediana(arr);
+    // Ventanas deslizantes: antes de esta version cada i recorria TODA la serie
+    // dos veces (O(n^2)). Con informes de varios dias son decenas de miles de
+    // baldes; aqui los indices solo avanzan y el coste baja a O(n * ventana).
+    let loA = 0, hiA = -1, loD = 0, hiD = -1;
     for (let i = 0; i < s.length; i++) {
         const m = s[i];
         const desde = m.t - o.antMin * 60;
         const hasta = m.t + o.postMin * 60;
-        const antes = [], desp = [];
-        for (let j = 0; j < s.length; j++) {
-            const x = s[j];
-            if (x.t >= desde && x.t <= m.t - 2 * paso) antes.push(x);
-            if (x.t >= m.t + 2 * paso && x.t <= hasta) desp.push(x);
-        }
-        if (antes.length < 4 || desp.length < 4) continue;
-        const na = antes.map((x) => x.nivel), nd = desp.map((x) => x.nivel);
+        while (loA < s.length && s[loA].t < desde) loA++;
+        if (hiA < loA) hiA = loA - 1;
+        while (hiA + 1 < i && s[hiA + 1].t <= m.t - 2 * paso) hiA++;
+        if (loD < i) loD = i;
+        while (loD < s.length && s[loD].t < m.t + 2 * paso) loD++;
+        if (hiD < loD) hiD = loD - 1;
+        while (hiD + 1 < s.length && s[hiD + 1].t <= hasta) hiD++;
+        if (hiA - loA + 1 < 4 || hiD - loD + 1 < 4) continue;
+        const na = [], nd = [];
+        for (let j = loA; j <= hiA; j++) na.push(s[j].nivel);
+        for (let j = loD; j <= hiD; j++) nd.push(s[j].nivel);
         const a = med(na), d = med(nd);
         if (a == null || d == null) continue;
         const delta = a - d;
         if (delta < umbral) continue;
         if (combMAD(na).mad > o.estabL || combMAD(nd).mad > o.estabL) continue;
-        // Duracion del escalon: ultimo punto alto y primero bajo.
-        let tAlto = m.t, tBajo = m.t;
+        // Duracion del escalon: ultimo punto alto y primero bajo, con busqueda
+        // acotada a la ventana (no se recorre la serie entera).
+        let iAlto = i, iBajo = i;
         const tol = Math.max(1, o.estabL);
-        for (let j = i; j >= 0; j--) { if (s[j].nivel >= a - tol) { tAlto = s[j].t; break; } }
-        for (let j = i; j < s.length; j++) { if (s[j].nivel <= d + tol) { tBajo = s[j].t; break; } }
+        for (let j = i; j >= 0; j--) {
+            if (s[j].t < m.t - 2 * o.antMin * 60) break;
+            if (s[j].nivel >= a - tol) { iAlto = j; break; }
+        }
+        for (let j = i; j < s.length; j++) {
+            if (s[j].t > m.t + o.postMin * 60) break;
+            if (s[j].nivel <= d + tol) { iBajo = j; break; }
+        }
+        const tAlto = s[iAlto].t, tBajo = s[iBajo].t;
         const durSeg = Math.max(paso, tBajo - tAlto);
-        // La unidad tiene que estar parada DURANTE el escalon. Mirar toda la
-        // meseta previa descartaba robos cometedos al llegar al patio: la
-        // unidad venia en marcha veinte minutos antes y el nivel ya estaba
-        // estable al aparcar.
+        // Velocidad SOLO alrededor del escalon (no en toda la meseta previa:
+        // un robo al llegar al patio tiene la unidad en marcha 20 min antes).
+        let vDesde = iAlto;
+        while (vDesde > 0 && s[vDesde - 1].t >= tAlto - 5 * 60) vDesde--;
+        let vHasta = iBajo;
+        while (vHasta + 1 < s.length && s[vHasta + 1].t <= tBajo + o.postMin * 60) vHasta++;
         let vel = 0;
-        const vDesde = tAlto - 5 * 60, vHasta = tBajo + o.postMin * 60;
-        for (const x of s) if (x.t >= vDesde && x.t <= vHasta) vel = Math.max(vel, combNum(x.s));
+        for (let j = vDesde; j <= vHasta; j++) vel = Math.max(vel, combNum(s[j].s));
         if (vel > o.velMax) continue;
         // Recuperacion: si el nivel regresa a la meseta alta, no hubo perdida.
         let recSeg = null;
-        for (let j = 0; j < s.length; j++) {
-            const x = s[j];
-            if (x.t <= m.t + o.postMin * 60) continue;
-            if (x.t - m.t > o.recuperaMin * 60) break;
-            if (x.nivel >= a - Math.max(3, delta * 0.15)) { recSeg = x.t - m.t; break; }
+        for (let j = iBajo + 1; j < s.length; j++) {
+            if (s[j].t - m.t > o.recuperaMin * 60) break;
+            if (s[j].nivel >= a - Math.max(3, delta * 0.15)) { recSeg = s[j].t - m.t; break; }
         }
         // Repostaje cercano por detras: una subida fuerte justo antes del
-        // escalon explica la caida (espuma que se asienta) y resta firmeza.
+        // escalon explica la caida (espuma que se asienta).
         let repuestoCerca = false;
-        for (let j = 1; j < s.length; j++) {
-            if (s[j].t > m.t) break;
-            if (s[j].t < m.t - o.antMin * 2 * 60) continue;
+        for (let j = iAlto; j > 0; j--) {
+            if (s[j].t < m.t - o.antMin * 2 * 60) break;
             if (s[j].nivel - s[j - 1].nivel >= o.repostajeL) { repuestoCerca = true; break; }
         }
-        // Tanques: cuanto bajo cada uno. Se miden en las mesetas "core" (desde
-        // el ultimo punto alto hasta 30 min antes, y desde el primer punto bajo
-        // hasta 15 min despues), no en ventanas que puedan solaparse con el
-        // escalon: si no, un tanque que deja de venir se colaba como "baja 0".
-        const antesT = s.filter((x) => x.t >= tAlto - o.antMin * 60 && x.t <= tAlto - paso);
-        const despT = s.filter((x) => x.t >= tBajo + paso && x.t <= tBajo + o.postMin * 60);
-        const antesTanque = antesT.length >= 2 ? antesT : antes;
-        const despTanque = despT.length >= 2 ? despT : desp;
+        // Tanques: se miden en las mesetas "core" (desde el ultimo punto alto
+        // hasta 30 min antes y desde el primer punto bajo hasta 15 min despues).
+        let a0 = iAlto;
+        while (a0 > 0 && s[a0 - 1].t >= tAlto - o.antMin * 60) a0--;
+        let d1 = iBajo;
+        while (d1 + 1 < s.length && s[d1 + 1].t <= tBajo + o.postMin * 60) d1++;
+        const antesTanque = s.slice(a0, iAlto);
+        const despTanque = s.slice(iBajo + 1, d1 + 1);
         const tanques = {};
         const claves = {};
         antesTanque.concat(despTanque).forEach((x) => Object.keys(x.tanques || {}).forEach((k) => { claves[k] = 1; }));
@@ -920,9 +933,8 @@ function combPasos(muestras, opts) {
             if (va.length < 2 || vd.length < 2) return;
             tanques[k] = med(va) - med(vd);
         });
-        // Un tanque que DESAPARECE de los mensajes (no cae a 0: deja de venir)
-        // parte el total en dos y parece una descarga. Se marca para que la
-        // clasificacion no lo deje pasar como firme.
+        // Un tanque que DESAPARECE de los mensajes parte el total en dos y
+        // parece una descarga. Se marca para que no quede como firme.
         const tanquesCambian = (Object.keys(tanques).length < Object.keys(claves).length);
         const nTanques = Object.keys(tanques).length;
         let tanquesOk = true;

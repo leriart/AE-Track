@@ -889,6 +889,27 @@
             // deteccion necesita 30 min de meseta + 15 de confirmacion)
             arranqueMin: 120
         }),
+        // v8.16: alertas por correo con una API gratuita. Apagado por defecto.
+        // La API key vive en el localStorage de este navegador, igual que la de
+        // IA; solo se envia al endpoint del proveedor elegido.
+        correo: Object.freeze({
+            on: false,
+            // 'brevo' (300/dia, destinatarios libres) o 'formsubmit' (sin cuenta)
+            proveedor: 'brevo',
+            apiKey: '',
+            // remitente verificado en Brevo (obligatorio para Brevo)
+            remitente: '',
+            nombreRemitente: 'Rondo',
+            // lista separada por comas, punto y coma o espacios
+            destinatarios: '',
+            // 'combustible' | 'combustible+riesgo' | 'todas'
+            reglas: 'combustible',
+            // severidad minima: bajo | medio | alto | critico
+            sevMin: 'alto',
+            // tope de correos por hora (evita inundar el buzon)
+            maxHora: 20,
+            asuntoPrefijo: '[Rondo]'
+        }),
         // v5.15: tolerancia de desvio por municipio. Mientras la unidad siga
         // DENTRO de un municipio por el que pasa su ruta (o una de sus
         // paradas), el desvio no se marca hasta desvioMunicipioM metros.
@@ -1025,6 +1046,8 @@
         if (base.geoAlertas) out.geoAlertas = Object.assign({}, base.geoAlertas, (over && over.geoAlertas) || {});
         // v8.15: combustible tambien es un grupo de opciones (informe + vivo).
         if (base.combustible) out.combustible = Object.assign({}, base.combustible, (over && over.combustible) || {});
+        // v8.16: correo es otro grupo de opciones.
+        if (base.correo) out.correo = Object.assign({}, base.correo, (over && over.correo) || {});
         return out;
     }
 

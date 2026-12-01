@@ -68,6 +68,23 @@ Solo se avisa cuando **no hay ninguna salvedad**:
 Cuando hay duda, el evento queda como **candidato** para el informe y **no**
 genera aviso. Esa es la diferencia entre una alarma util y una alarma ruidosa.
 
+El mismo detector se usa en tres sitios:
+
+- la **alerta en vivo** (fragmento 61), que solo avisa de los eventos firmes;
+- el **informe de perdida de combustible** con fuente *sensor propio*, que
+  muestra firmes y candidatos con su veredicto y confianza;
+- la **convergencia con carnada** con fuente *sensor propio*, que solo usa los
+  eventos firmes para no formar puntos con falsos positivos.
+
+El informe con fuente *plataforma* sigue leyendo la tabla nativa de descargas
+(no hay serie cruda que analizar); alli se aplican los descartes de nivel 0,
+sensores que no cuadran y movimiento que ya tenia el analisis.
+
+La tabla de perdidas del informe agrega una columna **Veredicto** con el
+resultado del detector y la confianza (por ejemplo `Robo 6/7`, `Rebote 5/7` o
+`Fallo de sensor 5/7`). Los eventos con salvedades se muestran como candidatos
+para revisarlos, pero no alimentan la carnada.
+
 ## 3. Puntaje de confianza (0-7)
 
 | Componente | Puntos |

@@ -2297,6 +2297,34 @@
             '<option value="critico">Solo críticas</option>' +
             '</select>' +
             '</label>' +
+            '<h4>Correo</h4>' +
+            checkRow('c-correo-on', 'Enviar alertas por correo') +
+            '<label>Proveedor <select id="c-correo-prov">' +
+            '<option value="brevo">Brevo · gratis 300/día</option>' +
+            '<option value="formsubmit">FormSubmit · sin cuenta</option>' +
+            '</select></label>' +
+            '<label>API key de Brevo <input type="password" id="c-correo-key" autocomplete="off" spellcheck="false" placeholder="xkeysib-..." title="Solo se envía a api.brevo.com; se guarda en este navegador."></label>' +
+            '<label>Remitente verificado en Brevo <input type="email" id="c-correo-remitente" autocomplete="off" placeholder="alertas@tuempresa.com"></label>' +
+            '<label>Nombre del remitente <input type="text" id="c-correo-nombre" maxlength="60" placeholder="Rondo"></label>' +
+            '<label>Destinatarios <input type="text" id="c-correo-dest" autocomplete="off" placeholder="operaciones@empresa.com, jefe@empresa.com" title="Separa varios correos con comas"></label>' +
+            '<label>Qué alertas enviar <select id="c-correo-reglas">' +
+            '<option value="combustible">Solo robo de combustible</option>' +
+            '<option value="combustible+riesgo">Combustible y zonas de riesgo</option>' +
+            '<option value="todas">Todas las alertas</option>' +
+            '</select></label>' +
+            '<label>Severidad mínima <select id="c-correo-sev">' +
+            '<option value="medio">Media y arriba</option>' +
+            '<option value="alto">Alta y arriba</option>' +
+            '<option value="critico">Solo críticas</option>' +
+            '</select></label>' +
+            '<div class="row-grid">' +
+            numRow('c-correo-max', 'Tope de correos por hora') +
+            '</div>' +
+            '<div class="rondo-acciones" style="margin-top:6px">' +
+                '<button type="button" class="accbtn" id="c-correo-test"><span class="rondo-usym">' + UIS.alertas + '</span> Probar correo</button>' +
+            '</div>' +
+            '<span id="c-correo-status" style="font-size:11.5px;display:block;margin-top:4px"></span>' +
+            '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Brevo: crea la cuenta gratis, verifica el remitente y pega la API key; los destinatarios pueden ser cualquiera. FormSubmit: no necesita cuenta; el primer correo pide confirmación al destinatario. El correo sale al instante de cada alerta aceptada.</span>' +
             '<h4>Horario y vigilancia</h4>' +
             '<label>Horario activo <input type="checkbox" id="c-hor-on"></label>' +
             '<label>Desde <input type="time" id="c-hor-a"></label>' +
@@ -5808,6 +5836,25 @@
             g('c-vel').value = APP.config.velMax;
             g('c-toastSeg').value = APP.config.toastSeg;
             g('c-sevmin').value = APP.config.severidadMin;
+            // v8.16: correo.
+            const cor = APP.config.correo || DEFAULTS.correo;
+            const cCorOn = byId('c-correo-on'); if (cCorOn) cCorOn.checked = !!cor.on;
+            const cCorProv = byId('c-correo-prov'); if (cCorProv) cCorProv.value = cor.proveedor || 'brevo';
+            const cCorKey = byId('c-correo-key'); if (cCorKey) cCorKey.value = cor.apiKey ? '********' : '';
+            const cCorRem = byId('c-correo-remitente'); if (cCorRem) cCorRem.value = cor.remitente || '';
+            const cCorNom = byId('c-correo-nombre'); if (cCorNom) cCorNom.value = cor.nombreRemitente || 'Rondo';
+            const cCorDest = byId('c-correo-dest'); if (cCorDest) cCorDest.value = cor.destinatarios || '';
+            const cCorReg = byId('c-correo-reglas'); if (cCorReg) cCorReg.value = cor.reglas || 'combustible';
+            const cCorSev = byId('c-correo-sev'); if (cCorSev) cCorSev.value = cor.sevMin || 'alto';
+            const cCorMax = byId('c-correo-max'); if (cCorMax) cCorMax.value = cor.maxHora != null ? cor.maxHora : 20;
+            const cCorEst = byId('c-correo-status');
+            if (cCorEst) {
+                const est = (typeof correoEstado === 'function') ? correoEstado() : null;
+                cCorEst.textContent = est && est.ultimoError
+                    ? ('Último error: ' + est.ultimoError)
+                    : (est && est.ultimoOk ? ('Último envío: ' + new Date(est.ultimoOk).toLocaleString()) : '');
+                cCorEst.style.color = est && est.ultimoError ? 'var(--rondo-bad, #b30b27)' : 'var(--rondo-fg-dim)';
+            }
             g('c-voz').checked = !!APP.config.voice;
             g('c-voz-lang').value = APP.config.voiceLang || 'es-MX';
             g('c-voz-motor').value = APP.config.vozMotor || 'web';
@@ -6003,6 +6050,40 @@
         // Guardar en la pestana de Avisos.
         const vozTestBtn = byId('c-voz-test');
         if (vozTestBtn) vozTestBtn.addEventListener('click', () => probarVoz());
+        // v8.16: probar correo con lo que hay en el formulario, aunque no se
+        // haya pulsado Guardar. La key enmascarada usa la guardada.
+        const correoTestBtn = byId('c-correo-test');
+        if (correoTestBtn) correoTestBtn.addEventListener('click', async () => {
+            const g = (id) => byId(id);
+            const base = (typeof correoConfig === 'function') ? correoConfig() : {};
+            const cfg = Object.assign({}, base, {
+                on: true,
+                proveedor: ((g('c-correo-prov') || {}).value === 'formsubmit') ? 'formsubmit' : 'brevo',
+                remitente: String((g('c-correo-remitente') || {}).value || '').trim(),
+                nombreRemitente: String((g('c-correo-nombre') || {}).value || 'Rondo').trim() || 'Rondo',
+                destinatarios: String((g('c-correo-dest') || {}).value || ''),
+                reglas: (g('c-correo-reglas') || {}).value || 'combustible',
+                sevMin: (g('c-correo-sev') || {}).value || 'alto',
+                maxHora: 20
+            });
+            const keyEl = g('c-correo-key');
+            if (keyEl) {
+                const v = String(keyEl.value || '').trim();
+                cfg.apiKey = (v && v !== '********') ? v : (base.apiKey || '');
+            }
+            const st = g('c-correo-status');
+            if (st) { st.textContent = 'Enviando correo de prueba…'; st.style.color = 'var(--rondo-fg-dim)'; }
+            let res = null;
+            try { res = await correoPrueba(cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+            if (st) {
+                st.textContent = res && res.ok
+                    ? 'Correo de prueba enviado. Revisa la bandeja y la carpeta de spam.'
+                    : ('No se pudo enviar: ' + ((res && res.error) || 'error'));
+                st.style.color = (res && res.ok) ? 'var(--rondo-ok, #2e7d32)' : 'var(--rondo-bad, #b30b27)';
+            }
+            if (res && res.ok) adviceOk('Correo de prueba enviado');
+            else adviceErr('Correo', (res && res.error) || 'no se pudo enviar');
+        });
         const vozStopBtn = byId('c-voz-detener');
         if (vozStopBtn) vozStopBtn.addEventListener('click', () => _ttsDetener());
 
@@ -6122,6 +6203,22 @@
             cf.velMax = Math.max(10, isoNum(g('c-vel').value, cf.velMax));
             cf.toastSeg = Math.max(3, isoNum(g('c-toastSeg').value, cf.toastSeg));
             cf.severidadMin = g('c-sevmin').value;
+            // v8.16: correo. La API key enmascarada ('********') conserva la
+            // anterior; una key nueva se guarda tal cual.
+            if (!cf.correo || typeof cf.correo !== 'object') cf.correo = Object.assign({}, DEFAULTS.correo);
+            const cCorOnEl = byId('c-correo-on'); if (cCorOnEl) cf.correo.on = !!cCorOnEl.checked;
+            const cCorProvEl = byId('c-correo-prov'); if (cCorProvEl) cf.correo.proveedor = (cCorProvEl.value === 'formsubmit') ? 'formsubmit' : 'brevo';
+            const cCorKeyEl = byId('c-correo-key');
+            if (cCorKeyEl) {
+                const v = String(cCorKeyEl.value || '').trim();
+                if (v && v !== '********') cf.correo.apiKey = v;
+            }
+            const cCorRemEl = byId('c-correo-remitente'); if (cCorRemEl) cf.correo.remitente = String(cCorRemEl.value || '').trim().slice(0, 160);
+            const cCorNomEl = byId('c-correo-nombre'); if (cCorNomEl) cf.correo.nombreRemitente = String(cCorNomEl.value || 'Rondo').trim().slice(0, 60) || 'Rondo';
+            const cCorDestEl = byId('c-correo-dest'); if (cCorDestEl) cf.correo.destinatarios = String(cCorDestEl.value || '').slice(0, 600);
+            const cCorRegEl = byId('c-correo-reglas'); if (cCorRegEl) cf.correo.reglas = cCorRegEl.value || 'combustible';
+            const cCorSevEl = byId('c-correo-sev'); if (cCorSevEl) cf.correo.sevMin = cCorSevEl.value || 'alto';
+            const cCorMaxEl = byId('c-correo-max'); if (cCorMaxEl) cf.correo.maxHora = clamp(isoNum(cCorMaxEl.value, cf.correo.maxHora), 1, 200);
             // Texto del boton Probar voz (truncado a 180 chars por el input).
             const vozTestEl = byId('c-voz-test-text');
             if (vozTestEl) cf.vozTest = String(vozTestEl.value || '').trim().slice(0, 180) || DEFAULTS.vozTest;
@@ -15086,7 +15183,7 @@ const RX_FUEL_RE = /(COMBUSTIBLE|FUEL|DIESEL|GASOLINA|GASOLINE|NIVEL|TANQUE|TANK
 // Nombres de sensor de motor (una copia local: la de Replay vive en otro
 // fragmento y este nucleo debe poder probarse aislado).
 const RX_FUEL_MOTOR_KEYS = ['engine', 'ignition', 'acc', 'motor', 'encendido', 'engineoperation', 'ignicion'];
-const RX_FUEL_COLS = ['Unidad', 'Fecha y hora', 'Litros', 'Minutos', 'Velocidad', 'Motor', 'Coordenadas', 'Zona'];
+const RX_FUEL_COLS = ['Unidad', 'Fecha y hora', 'Litros', 'Minutos', 'Velocidad', 'Motor', 'Coordenadas', 'Zona', 'Veredicto'];
 // Tabla de diagnostico: una fila por unidad con el veredicto del sensor.
 const RX_FUEL_SENS_COLS = ['Unidad', 'Distancia km', 'Litros', 'L/100km', 'Muestras', 'Estado', 'Detalle'];
 // ── Lectura del mensaje ─────────────────────────────────────────────────
@@ -15306,12 +15403,18 @@ function rxFuelMsg(m, sens, claves) {
         if (nd) { total = nd.v; niv = rxFuelNiveles(m, sens, claves); }
     }
     const clavesNiv = Object.keys(niv);
+    // v8.16: el motor se resuelve con el catalogo completo (tipo "engine
+    // operation" y su parametro), que es mas fiable que buscar por nombre; si
+    // no hay dato, se cae al detector clasico.
+    let motor = null;
+    try { if (typeof combMotorMsg === 'function') motor = combMotorMsg(m, sens); } catch (_) { motor = null; }
+    if (motor == null) motor = rxFuelMotor(m, sens);
     return {
         t: t, lat: (m.pos.y != null && isFinite(+m.pos.y)) ? +m.pos.y : null,
         lon: (m.pos.x != null && isFinite(+m.pos.x)) ? +m.pos.x : null,
         s: Number(m.pos.s) || 0,
         fuel: total, fuelKey: (total != null && clavesNiv.length === 1) ? clavesNiv[0] : (nd ? nd.k : null),
-        niv: niv, motor: rxFuelMotor(m, sens)
+        niv: niv, motor: motor
     };
 }
 // Claves de parametro vistas en los mensajes (para el diagnostico cuando no
@@ -15365,6 +15468,44 @@ function rxFuelDetecta(msgs, opts) {
     const motor = o.motor || 'todos';
     const out = [];
     const arr = rxFuelLimpia(msgs).sort((a, b) => a.t - b.t);
+    // v8.16: en series largas (informes de horas o dias) se usa el MISMO
+    // detector de escalones que la alerta en vivo: mesetas estables, umbral
+    // adaptado al ruido, recuperacion, repostaje y tanques. Las series cortas
+    // (pruebas y ventanas de minutos) siguen por el camino clasico.
+    if (arr.length >= 40 && typeof combDetectaVivo === 'function') {
+        let vivo = [];
+        let nuevoOk = false;
+        try {
+            vivo = combDetectaVivo(arr.map((m) => ({
+                t: m.t, nivel: m.fuel, tanques: m.niv || null,
+                s: m.s, motor: m.motor, lat: m.lat, lon: m.lon
+            })), {
+                litrosMin: th,
+                antMin: (Number(o.antMin) > 0) ? Number(o.antMin) : 30,
+                postMin: (Number(o.postMin) > 0) ? Number(o.postMin) : 15,
+                estabL: (Number(o.estabL) > 0) ? Number(o.estabL) : 3,
+                velMax: vel,
+                recuperaMin: (Number(o.recuperaMin) > 0) ? Number(o.recuperaMin) : 30,
+                capacidadL: Number(o.capacidadL) || 900,
+                puntajeMin: 0
+            });
+            nuevoOk = true;
+        } catch (_) { nuevoOk = false; }
+        if (nuevoOk && (vivo.length || arr.length >= 120)) {
+            return vivo.filter((e) => {
+                if (motor === 'on' && e.motor !== true) return false;
+                if (motor === 'off' && e.motor !== false) return false;
+                return true;
+            }).map((e) => ({
+                desde: e.tAlto, hasta: e.tFin != null ? e.tFin : e.tBajo,
+                litros: e.delta, min: Math.max(1, Math.round(e.durSeg / 60)),
+                vel: e.velMax, motor: e.motor, lat: e.lat, lon: e.lon,
+                firme: e.firme, candidato: e.candidato, veredicto: e.veredicto,
+                puntaje: e.puntaje, salvedades: e.salvedades, tanques: e.tanques,
+                nivelIni: e.nivelAntes, nivelFin: e.nivelDespues
+            })).sort((a, b) => a.desde - b.desde);
+        }
+    }
     // v8.15: tope de cordura de la serie. Un sensor que pierde senal deja el
     // nivel en 0 y la plataforma lo reporta como una descarga de cientos de
     // litros; una caida mayor que la capacidad tampoco es una extraccion.
@@ -15575,6 +15716,15 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
         // Clave manual: si el operador sabe como se llama el parametro del
         // nivel (el diagnostico lo muestra), se reconoce sin mas.
         if (opts && opts.sensor) claves[String(opts.sensor)] = 1;
+        // v8.16: capacidad real de los tanques de ESTA unidad (suma de las
+        // tablas de calibracion), para que el detector no confunda una caida
+        // grande con un sensor perdido.
+        let capU = 0;
+        try {
+            const sensU = (typeof combSensoresComb === 'function') ? combSensoresComb(sens) : {};
+            Object.keys(sensU).forEach((k) => { capU += Number(sensU[k].cap) || 0; });
+        } catch (_) { capU = 0; }
+        const optsU = (capU > 0) ? Object.assign({}, opts, { capacidadL: Math.max(120, capU * 1.15) }) : opts;
         let msgs = [];
         try { msgs = await rxFuelFetch(u.id, desde, hasta, token); }
         catch (err) {
@@ -15606,8 +15756,16 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
             ver.estado,
             detalle
         ]);
-        const evs = rxFuelDetecta(muestras, opts);
+        const evs = rxFuelDetecta(muestras, optsU);
         for (const e of evs) {
+            // En la convergencia con carnada solo entran los eventos firmes del
+            // detector nuevo (los candidatos con salvedades no deben formar
+            // puntos). Los eventos del detector clasico no traen `firme`.
+            if (opts && opts.soloFirmes && e.firme === false) continue;
+            const verTxt = e.veredicto
+                ? (((typeof COMB_VIVO_TXT !== 'undefined' && COMB_VIVO_TXT[e.veredicto]) || e.veredicto) +
+                   (e.puntaje != null ? ' ' + e.puntaje + '/7' : ''))
+                : '-';
             filas.push([
                 u.eco || String(u.id),
                 fecha(e.desde),
@@ -15616,7 +15774,8 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
                 rxInfFmt(e.vel),
                 (e.motor === true ? 'Encendido' : (e.motor === false ? 'Apagado' : '-')),
                 (e.lat != null && e.lon != null) ? (e.lat.toFixed(5) + ', ' + e.lon.toFixed(5)) : '',
-                rxFuelZona(e.lat, e.lon)
+                rxFuelZona(e.lat, e.lon),
+                verTxt
             ]);
             if (filas.length >= RX_FUEL_MAX_EV) break;
         }
@@ -18276,61 +18435,74 @@ function combPasos(muestras, opts) {
     const paso = o.paso;
     const out = [];
     const med = (arr) => combMediana(arr);
+    // Ventanas deslizantes: antes de esta version cada i recorria TODA la serie
+    // dos veces (O(n^2)). Con informes de varios dias son decenas de miles de
+    // baldes; aqui los indices solo avanzan y el coste baja a O(n * ventana).
+    let loA = 0, hiA = -1, loD = 0, hiD = -1;
     for (let i = 0; i < s.length; i++) {
         const m = s[i];
         const desde = m.t - o.antMin * 60;
         const hasta = m.t + o.postMin * 60;
-        const antes = [], desp = [];
-        for (let j = 0; j < s.length; j++) {
-            const x = s[j];
-            if (x.t >= desde && x.t <= m.t - 2 * paso) antes.push(x);
-            if (x.t >= m.t + 2 * paso && x.t <= hasta) desp.push(x);
-        }
-        if (antes.length < 4 || desp.length < 4) continue;
-        const na = antes.map((x) => x.nivel), nd = desp.map((x) => x.nivel);
+        while (loA < s.length && s[loA].t < desde) loA++;
+        if (hiA < loA) hiA = loA - 1;
+        while (hiA + 1 < i && s[hiA + 1].t <= m.t - 2 * paso) hiA++;
+        if (loD < i) loD = i;
+        while (loD < s.length && s[loD].t < m.t + 2 * paso) loD++;
+        if (hiD < loD) hiD = loD - 1;
+        while (hiD + 1 < s.length && s[hiD + 1].t <= hasta) hiD++;
+        if (hiA - loA + 1 < 4 || hiD - loD + 1 < 4) continue;
+        const na = [], nd = [];
+        for (let j = loA; j <= hiA; j++) na.push(s[j].nivel);
+        for (let j = loD; j <= hiD; j++) nd.push(s[j].nivel);
         const a = med(na), d = med(nd);
         if (a == null || d == null) continue;
         const delta = a - d;
         if (delta < umbral) continue;
         if (combMAD(na).mad > o.estabL || combMAD(nd).mad > o.estabL) continue;
-        // Duracion del escalon: ultimo punto alto y primero bajo.
-        let tAlto = m.t, tBajo = m.t;
+        // Duracion del escalon: ultimo punto alto y primero bajo, con busqueda
+        // acotada a la ventana (no se recorre la serie entera).
+        let iAlto = i, iBajo = i;
         const tol = Math.max(1, o.estabL);
-        for (let j = i; j >= 0; j--) { if (s[j].nivel >= a - tol) { tAlto = s[j].t; break; } }
-        for (let j = i; j < s.length; j++) { if (s[j].nivel <= d + tol) { tBajo = s[j].t; break; } }
+        for (let j = i; j >= 0; j--) {
+            if (s[j].t < m.t - 2 * o.antMin * 60) break;
+            if (s[j].nivel >= a - tol) { iAlto = j; break; }
+        }
+        for (let j = i; j < s.length; j++) {
+            if (s[j].t > m.t + o.postMin * 60) break;
+            if (s[j].nivel <= d + tol) { iBajo = j; break; }
+        }
+        const tAlto = s[iAlto].t, tBajo = s[iBajo].t;
         const durSeg = Math.max(paso, tBajo - tAlto);
-        // La unidad tiene que estar parada DURANTE el escalon. Mirar toda la
-        // meseta previa descartaba robos cometedos al llegar al patio: la
-        // unidad venia en marcha veinte minutos antes y el nivel ya estaba
-        // estable al aparcar.
+        // Velocidad SOLO alrededor del escalon (no en toda la meseta previa:
+        // un robo al llegar al patio tiene la unidad en marcha 20 min antes).
+        let vDesde = iAlto;
+        while (vDesde > 0 && s[vDesde - 1].t >= tAlto - 5 * 60) vDesde--;
+        let vHasta = iBajo;
+        while (vHasta + 1 < s.length && s[vHasta + 1].t <= tBajo + o.postMin * 60) vHasta++;
         let vel = 0;
-        const vDesde = tAlto - 5 * 60, vHasta = tBajo + o.postMin * 60;
-        for (const x of s) if (x.t >= vDesde && x.t <= vHasta) vel = Math.max(vel, combNum(x.s));
+        for (let j = vDesde; j <= vHasta; j++) vel = Math.max(vel, combNum(s[j].s));
         if (vel > o.velMax) continue;
         // Recuperacion: si el nivel regresa a la meseta alta, no hubo perdida.
         let recSeg = null;
-        for (let j = 0; j < s.length; j++) {
-            const x = s[j];
-            if (x.t <= m.t + o.postMin * 60) continue;
-            if (x.t - m.t > o.recuperaMin * 60) break;
-            if (x.nivel >= a - Math.max(3, delta * 0.15)) { recSeg = x.t - m.t; break; }
+        for (let j = iBajo + 1; j < s.length; j++) {
+            if (s[j].t - m.t > o.recuperaMin * 60) break;
+            if (s[j].nivel >= a - Math.max(3, delta * 0.15)) { recSeg = s[j].t - m.t; break; }
         }
         // Repostaje cercano por detras: una subida fuerte justo antes del
-        // escalon explica la caida (espuma que se asienta) y resta firmeza.
+        // escalon explica la caida (espuma que se asienta).
         let repuestoCerca = false;
-        for (let j = 1; j < s.length; j++) {
-            if (s[j].t > m.t) break;
-            if (s[j].t < m.t - o.antMin * 2 * 60) continue;
+        for (let j = iAlto; j > 0; j--) {
+            if (s[j].t < m.t - o.antMin * 2 * 60) break;
             if (s[j].nivel - s[j - 1].nivel >= o.repostajeL) { repuestoCerca = true; break; }
         }
-        // Tanques: cuanto bajo cada uno. Se miden en las mesetas "core" (desde
-        // el ultimo punto alto hasta 30 min antes, y desde el primer punto bajo
-        // hasta 15 min despues), no en ventanas que puedan solaparse con el
-        // escalon: si no, un tanque que deja de venir se colaba como "baja 0".
-        const antesT = s.filter((x) => x.t >= tAlto - o.antMin * 60 && x.t <= tAlto - paso);
-        const despT = s.filter((x) => x.t >= tBajo + paso && x.t <= tBajo + o.postMin * 60);
-        const antesTanque = antesT.length >= 2 ? antesT : antes;
-        const despTanque = despT.length >= 2 ? despT : desp;
+        // Tanques: se miden en las mesetas "core" (desde el ultimo punto alto
+        // hasta 30 min antes y desde el primer punto bajo hasta 15 min despues).
+        let a0 = iAlto;
+        while (a0 > 0 && s[a0 - 1].t >= tAlto - o.antMin * 60) a0--;
+        let d1 = iBajo;
+        while (d1 + 1 < s.length && s[d1 + 1].t <= tBajo + o.postMin * 60) d1++;
+        const antesTanque = s.slice(a0, iAlto);
+        const despTanque = s.slice(iBajo + 1, d1 + 1);
         const tanques = {};
         const claves = {};
         antesTanque.concat(despTanque).forEach((x) => Object.keys(x.tanques || {}).forEach((k) => { claves[k] = 1; }));
@@ -18340,9 +18512,8 @@ function combPasos(muestras, opts) {
             if (va.length < 2 || vd.length < 2) return;
             tanques[k] = med(va) - med(vd);
         });
-        // Un tanque que DESAPARECE de los mensajes (no cae a 0: deja de venir)
-        // parte el total en dos y parece una descarga. Se marca para que la
-        // clasificacion no lo deje pasar como firme.
+        // Un tanque que DESAPARECE de los mensajes parte el total en dos y
+        // parece una descarga. Se marca para que no quede como firme.
         const tanquesCambian = (Object.keys(tanques).length < Object.keys(claves).length);
         const nTanques = Object.keys(tanques).length;
         let tanquesOk = true;
@@ -18860,7 +19031,11 @@ async function carnCorre(p) {
         }, p.token);
         evs = rec.evs;
     } else {
-        sensorRes = await rxFuelCorre(p.lista, p.desde, p.hasta, cfgF, (h, t, n, eco) => {
+        // v8.16: el detector nuevo ya descarta sensores perdidos, rebotes,
+        // consumo y tanques raros; para la carnada solo cuentan los eventos
+        // firmes (los candidatos no deben formar puntos de convergencia).
+        const cfgSensor = Object.assign({}, cfgF, { soloFirmes: true });
+        sensorRes = await rxFuelCorre(p.lista, p.desde, p.hasta, cfgSensor, (h, t, n, eco) => {
             fase(5 + Math.round((h / Math.max(1, t)) * 45), 'Sensor \u00b7 ' + h + '/' + t + (eco ? ' \u00b7 ' + eco : '') + ' \u00b7 ' + n + ' p\u00e9rdida(s)');
         }, p.token);
         evs = carnEvsDeSensor(sensorRes);
@@ -21841,3 +22016,300 @@ function combVivoResumen() {
     };
 }
 /* === END: combustible-vivo === */
+/* ====================== ALERTAS POR CORREO (V8.16) ======================
+ * Envia las alertas de Rondo a una lista de correos usando una API gratuita.
+ *
+ * Dos proveedores, elegidos en Ajustes > Avisos > Correo:
+ *   - Brevo (recomendado): 300 correos/dia gratis, destinatarios libres y un
+ *     remitente verificado. Se configura con una API key y el correo remitente.
+ *     La peticion va por GM_xmlhttpRequest, asi que no depende de CORS.
+ *   - FormSubmit: sin cuenta ni API key; el primer envio pide confirmar el
+ *     correo al destinatario. Util para salir del paso.
+ *
+ * La API key se guarda en el localStorage de ESTE navegador (igual que la de
+ * IA) y solo se manda al endpoint del proveedor. No pasa por Rondo.
+ *
+ * El envio es inmediato al aceptar la alerta (pushAlert), con cola para no
+ * solapar peticiones, reintento una vez y un tope por hora para no inundar el
+ * buzon si una regla entra en bucle.
+ */
+/* === BEGIN: correo === */
+const CORREO_SEV = Object.freeze({ bajo: 0, medio: 1, alto: 2, critico: 3 });
+const CORREO_SEV_TXT = Object.freeze({ bajo: 'Baja', medio: 'Media', alto: 'Alta', critico: 'Crítica' });
+const CORREO_MAX_COLA = 20;
+const CORREO_MAX_DEST = 10;
+
+function correoSevRank(v) {
+    const k = String(v == null ? '' : v).toLowerCase();
+    return (CORREO_SEV[k] == null) ? 2 : CORREO_SEV[k];
+}
+// Lista de correos separada por comas, punto y coma, espacios o saltos de
+// linea. Se valida con una regla simple (no RFC completa): lo que no parezca
+// un correo se descarta en silencio para no romper el envio de los demas.
+function correoDestinatarios(txt) {
+    const out = [];
+    const vistos = {};
+    String(txt == null ? '' : txt).split(/[,;\s]+/).forEach((x) => {
+        const e = String(x || '').trim();
+        if (!e || e.length > 160) return;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) return;
+        const k = e.toLowerCase();
+        if (vistos[k]) return;
+        vistos[k] = 1;
+        if (out.length < CORREO_MAX_DEST) out.push(e);
+    });
+    return out;
+}
+// Reglas que se envian: 'combustible', 'combustible+riesgo' o 'todas'.
+function correoReglaOk(regla, cfg) {
+    const r = String(regla || '');
+    const modo = String((cfg && cfg.reglas) || 'combustible');
+    if (modo === 'todas') return true;
+    if (modo === 'combustible+riesgo') {
+        return r === 'combustible' || r.indexOf('riesgo') === 0 || r === 'geoAlerta';
+    }
+    return r === 'combustible';
+}
+// Una alerta se manda si el correo esta activo, la regla entra en el filtro y
+// la severidad alcanza el minimo. No depende de la voz ni del modo No molestar:
+// el correo es para la oficina, no para el ruido local.
+function correoDebe(item, cfg) {
+    const c = cfg || {};
+    if (!c.on) return false;
+    if (!item) return false;
+    if (!correoDestinatarios(c.destinatarios).length) return false;
+    if (!correoReglaOk(item.regla, c)) return false;
+    return correoSevRank(item.sev) >= correoSevRank(c.sevMin == null ? 'alto' : c.sevMin);
+}
+function correoFecha(ts) {
+    try {
+        const d = new Date(Number(ts) || Date.now());
+        const p2 = (x) => (x < 10 ? '0' + x : String(x));
+        return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' +
+            p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+    } catch (_) { return ''; }
+}
+function correoAsunto(item, cfg) {
+    const pre = String((cfg && cfg.asuntoPrefijo) || '[Rondo]').trim();
+    const tit = String((item && item.titulo) || 'Alerta de flota');
+    const eco = String((item && item.eco) || '').trim();
+    return (pre ? pre + ' ' : '') + tit + (eco && tit.indexOf(eco) < 0 ? ' · ' + eco : '');
+}
+function correoMapa(item) {
+    const lat = Number(item && item.lat), lon = Number(item && item.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return null;
+    return {
+        lat: lat, lon: lon,
+        osm: 'https://www.openstreetmap.org/?mlat=' + lat.toFixed(5) + '&mlon=' + lon.toFixed(5) + '#map=16/' + lat.toFixed(5) + '/' + lon.toFixed(5),
+        google: 'https://www.google.com/maps?q=' + lat.toFixed(5) + ',' + lon.toFixed(5)
+    };
+}
+function correoTexto(item, cfg) {
+    const i = item || {};
+    const m = correoMapa(i);
+    const lineas = [
+        'Rondo · Alerta de flota',
+        correoFecha(i.ts),
+        '',
+        'Titulo: ' + (i.titulo || '-'),
+        'Severidad: ' + (CORREO_SEV_TXT[i.sev] || i.sev || '-'),
+        'Unidad: ' + (i.eco || '-'),
+        'Regla: ' + (i.regla || '-'),
+        'Detalle: ' + (i.detalle || '-')
+    ];
+    if (i.zona) lineas.push('Zona: ' + i.zona);
+    if (m) {
+        lineas.push('Coordenadas: ' + m.lat.toFixed(5) + ', ' + m.lon.toFixed(5));
+        lineas.push('Mapa: ' + m.osm);
+        lineas.push('Google Maps: ' + m.google);
+    }
+    lineas.push('', 'Generado por Rondo. Correo automatico, no responder.');
+    return lineas.join('\n');
+}
+function correoEsc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+function correoHtml(item, cfg) {
+    const i = item || {};
+    const m = correoMapa(i);
+    const fila = (k, v) => '<tr><td style="padding:6px 10px;color:#667;border-bottom:1px solid #e6e8ee;white-space:nowrap">' +
+        correoEsc(k) + '</td><td style="padding:6px 10px;color:#1b2230;border-bottom:1px solid #e6e8ee">' + correoEsc(v || '-') + '</td></tr>';
+    let h = '<div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto">' +
+        '<div style="background:#b30b27;color:#fff;padding:14px 18px;border-radius:8px 8px 0 0">' +
+        '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.85">Rondo · Alerta de flota</div>' +
+        '<div style="font-size:20px;font-weight:700;margin-top:4px">' + correoEsc(i.titulo || 'Alerta') + '</div>' +
+        '<div style="font-size:13px;opacity:.9;margin-top:2px">' + correoEsc(correoFecha(i.ts)) + '</div></div>' +
+        '<table style="width:100%;border-collapse:collapse;background:#fff;border:1px solid #e6e8ee;border-top:0">' +
+        fila('Severidad', CORREO_SEV_TXT[i.sev] || i.sev) +
+        fila('Unidad', i.eco) +
+        fila('Regla', i.regla) +
+        fila('Detalle', i.detalle) +
+        (i.zona ? fila('Zona', i.zona) : '') +
+        (m ? fila('Coordenadas', m.lat.toFixed(5) + ', ' + m.lon.toFixed(5)) : '') +
+        '</table>';
+    if (m) {
+        h += '<div style="padding:14px 0;text-align:center">' +
+            '<a href="' + correoEsc(m.osm) + '" style="display:inline-block;background:#b30b27;color:#fff;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Ver en el mapa</a>' +
+            '<a href="' + correoEsc(m.google) + '" style="display:inline-block;background:#eef1f6;color:#1b2230;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:14px;margin:0 4px">Google Maps</a>' +
+            '</div>';
+    }
+    h += '<div style="font-size:11px;color:#889;text-align:center;padding-top:6px">Generado por Rondo. Correo automatico, no responder.</div></div>';
+    return h;
+}
+// Configuracion normalizada desde APP.config.correo.
+function correoConfig() {
+    const c = (APP.config && APP.config.correo) || {};
+    return {
+        on: !!c.on,
+        proveedor: (c.proveedor === 'formsubmit') ? 'formsubmit' : 'brevo',
+        apiKey: String(c.apiKey || '').trim(),
+        remitente: String(c.remitente || '').trim(),
+        nombreRemitente: String(c.nombreRemitente || 'Rondo').trim() || 'Rondo',
+        destinatarios: String(c.destinatarios || ''),
+        reglas: String(c.reglas || 'combustible'),
+        sevMin: String(c.sevMin || 'alto'),
+        maxHora: Math.max(1, Math.min(200, Number(c.maxHora) || 20)),
+        asuntoPrefijo: String(c.asuntoPrefijo || '[Rondo]')
+    };
+}
+// Payload de Brevo: una sola peticion para todos los destinatarios.
+function correoPayloadBrevo(cfg, item) {
+    const c = cfg || {};
+    const to = correoDestinatarios(c.destinatarios).map((email) => ({ email: email }));
+    return {
+        url: 'https://api.brevo.com/v3/smtp/email',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'api-key': String(c.apiKey || '')
+        },
+        body: {
+            sender: { name: String(c.nombreRemitente || 'Rondo'), email: String(c.remitente || '') },
+            to: to,
+            subject: correoAsunto(item, c),
+            htmlContent: correoHtml(item, c),
+            textContent: correoTexto(item, c)
+        }
+    };
+}
+// Payload de FormSubmit: un envio por destinatario (su API acepta uno solo).
+function correoPayloadFormSubmit(cfg, item, destinatario) {
+    const c = cfg || {};
+    const to = String(destinatario || '');
+    return {
+        url: 'https://formsubmit.co/ajax/' + encodeURIComponent(to),
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: {
+            name: String(c.nombreRemitente || 'Rondo'),
+            email: String(c.remitente || to),
+            _subject: correoAsunto(item, c),
+            message: correoTexto(item, c),
+            _template: 'table',
+            _captcha: 'false'
+        }
+    };
+}
+// Estado del envio: cola, marcas de los ultimos envios y ultimo error.
+function correoEstado() {
+    if (!APP.correo || typeof APP.correo !== 'object') {
+        APP.correo = { cola: [], enviados: [], busy: false, ultimoOk: 0, ultimoError: '' };
+    }
+    const s = APP.correo;
+    if (!Array.isArray(s.cola)) s.cola = [];
+    if (!Array.isArray(s.enviados)) s.enviados = [];
+    if (typeof s.busy !== 'boolean') s.busy = false;
+    if (typeof s.ultimoError !== 'string') s.ultimoError = '';
+    return s;
+}
+function correoRecortaError(res) {
+    const t = String((res && res.texto) || '').replace(/\s+/g, ' ').trim();
+    return t ? t.slice(0, 220) : ((res && res.status) ? ('HTTP ' + res.status) : 'sin respuesta');
+}
+// Envia UNA alerta con el proveedor configurado. Devuelve {ok, status, error}.
+async function correoEnvia(item, cfg) {
+    const c = cfg || correoConfig();
+    const dest = correoDestinatarios(c.destinatarios);
+    if (!dest.length) return { ok: false, status: 0, error: 'sin destinatarios validos' };
+    if (c.proveedor === 'brevo') {
+        if (!c.apiKey) return { ok: false, status: 0, error: 'falta la API key de Brevo' };
+        if (!c.remitente) return { ok: false, status: 0, error: 'falta el remitente verificado en Brevo' };
+        const p = correoPayloadBrevo(c, item);
+        const res = await httpRequest({
+            url: p.url, method: 'POST', headers: p.headers,
+            body: JSON.stringify(p.body), timeoutMs: 20000
+        });
+        return { ok: !!(res && res.ok), status: (res && res.status) || 0, error: (res && res.ok) ? '' : correoRecortaError(res) };
+    }
+    // FormSubmit: una peticion por correo; si una falla, se informa la primera.
+    let error = '';
+    let status = 0;
+    for (const to of dest) {
+        const p = correoPayloadFormSubmit(c, item, to);
+        const res = await httpRequest({
+            url: p.url, method: 'POST', headers: p.headers,
+            body: JSON.stringify(p.body), timeoutMs: 20000
+        });
+        if (!res || !res.ok) {
+            status = (res && res.status) || 0;
+            error = correoRecortaError(res);
+            break;
+        }
+        status = (res && res.status) || 0;
+    }
+    return { ok: !error, status: status, error: error };
+}
+// Procesa la cola de una en una. Un fallo no bloquea el resto.
+async function correoProcesa() {
+    const st = correoEstado();
+    if (st.busy) return;
+    st.busy = true;
+    try {
+        while (st.cola.length) {
+            const t = st.cola.shift();
+            let res = null;
+            try { res = await correoEnvia(t.item, t.cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+            if (res && res.ok) { st.ultimoOk = Date.now(); st.ultimoError = ''; }
+            else {
+                // Un reintento inmediato: la mayoria de fallos son de red.
+                try { res = await correoEnvia(t.item, t.cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+                if (res && res.ok) { st.ultimoOk = Date.now(); st.ultimoError = ''; }
+                else { st.ultimoError = (res && res.error) || 'no se pudo enviar'; }
+            }
+        }
+    } finally {
+        st.busy = false;
+    }
+}
+// Punto de entrada desde pushAlert. Filtra, cuenta el tope por hora y encola.
+function correoAlerta(item) {
+    let cfg = null;
+    try { cfg = correoConfig(); } catch (_) { return false; }
+    if (!correoDebe(item, cfg)) return false;
+    const st = correoEstado();
+    const ahora = Date.now();
+    st.enviados = st.enviados.filter((t) => ahora - t < 3600000);
+    if (st.enviados.length >= cfg.maxHora) {
+        st.ultimoError = 'tope de ' + cfg.maxHora + ' correos por hora';
+        return false;
+    }
+    st.enviados.push(ahora);
+    st.cola.push({ item: item, cfg: cfg });
+    if (st.cola.length > CORREO_MAX_COLA) st.cola.shift();
+    correoProcesa();
+    return true;
+}
+// Envio de prueba con la configuracion que llega (la del formulario, aunque no
+// se haya guardado). No cuenta para el tope por hora.
+async function correoPrueba(cfg) {
+    const c = cfg || correoConfig();
+    const item = {
+        regla: 'prueba', sev: 'alto', ts: Date.now(),
+        titulo: 'Prueba de correo de Rondo',
+        eco: '', detalle: 'Si recibes este correo, las alertas por correo estan configuradas correctamente.',
+        lat: null, lon: null, zona: ''
+    };
+    return await correoEnvia(item, c);
+}
+/* === END: correo === */

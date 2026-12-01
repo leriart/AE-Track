@@ -1920,7 +1920,7 @@ const RX_FUEL_RE = /(COMBUSTIBLE|FUEL|DIESEL|GASOLINA|GASOLINE|NIVEL|TANQUE|TANK
 // Nombres de sensor de motor (una copia local: la de Replay vive en otro
 // fragmento y este nucleo debe poder probarse aislado).
 const RX_FUEL_MOTOR_KEYS = ['engine', 'ignition', 'acc', 'motor', 'encendido', 'engineoperation', 'ignicion'];
-const RX_FUEL_COLS = ['Unidad', 'Fecha y hora', 'Litros', 'Minutos', 'Velocidad', 'Motor', 'Coordenadas', 'Zona'];
+const RX_FUEL_COLS = ['Unidad', 'Fecha y hora', 'Litros', 'Minutos', 'Velocidad', 'Motor', 'Coordenadas', 'Zona', 'Veredicto'];
 // Tabla de diagnostico: una fila por unidad con el veredicto del sensor.
 const RX_FUEL_SENS_COLS = ['Unidad', 'Distancia km', 'Litros', 'L/100km', 'Muestras', 'Estado', 'Detalle'];
 // ── Lectura del mensaje ─────────────────────────────────────────────────
@@ -2140,12 +2140,18 @@ function rxFuelMsg(m, sens, claves) {
         if (nd) { total = nd.v; niv = rxFuelNiveles(m, sens, claves); }
     }
     const clavesNiv = Object.keys(niv);
+    // v8.16: el motor se resuelve con el catalogo completo (tipo "engine
+    // operation" y su parametro), que es mas fiable que buscar por nombre; si
+    // no hay dato, se cae al detector clasico.
+    let motor = null;
+    try { if (typeof combMotorMsg === 'function') motor = combMotorMsg(m, sens); } catch (_) { motor = null; }
+    if (motor == null) motor = rxFuelMotor(m, sens);
     return {
         t: t, lat: (m.pos.y != null && isFinite(+m.pos.y)) ? +m.pos.y : null,
         lon: (m.pos.x != null && isFinite(+m.pos.x)) ? +m.pos.x : null,
         s: Number(m.pos.s) || 0,
         fuel: total, fuelKey: (total != null && clavesNiv.length === 1) ? clavesNiv[0] : (nd ? nd.k : null),
-        niv: niv, motor: rxFuelMotor(m, sens)
+        niv: niv, motor: motor
     };
 }
 // Claves de parametro vistas en los mensajes (para el diagnostico cuando no
@@ -2199,6 +2205,44 @@ function rxFuelDetecta(msgs, opts) {
     const motor = o.motor || 'todos';
     const out = [];
     const arr = rxFuelLimpia(msgs).sort((a, b) => a.t - b.t);
+    // v8.16: en series largas (informes de horas o dias) se usa el MISMO
+    // detector de escalones que la alerta en vivo: mesetas estables, umbral
+    // adaptado al ruido, recuperacion, repostaje y tanques. Las series cortas
+    // (pruebas y ventanas de minutos) siguen por el camino clasico.
+    if (arr.length >= 40 && typeof combDetectaVivo === 'function') {
+        let vivo = [];
+        let nuevoOk = false;
+        try {
+            vivo = combDetectaVivo(arr.map((m) => ({
+                t: m.t, nivel: m.fuel, tanques: m.niv || null,
+                s: m.s, motor: m.motor, lat: m.lat, lon: m.lon
+            })), {
+                litrosMin: th,
+                antMin: (Number(o.antMin) > 0) ? Number(o.antMin) : 30,
+                postMin: (Number(o.postMin) > 0) ? Number(o.postMin) : 15,
+                estabL: (Number(o.estabL) > 0) ? Number(o.estabL) : 3,
+                velMax: vel,
+                recuperaMin: (Number(o.recuperaMin) > 0) ? Number(o.recuperaMin) : 30,
+                capacidadL: Number(o.capacidadL) || 900,
+                puntajeMin: 0
+            });
+            nuevoOk = true;
+        } catch (_) { nuevoOk = false; }
+        if (nuevoOk && (vivo.length || arr.length >= 120)) {
+            return vivo.filter((e) => {
+                if (motor === 'on' && e.motor !== true) return false;
+                if (motor === 'off' && e.motor !== false) return false;
+                return true;
+            }).map((e) => ({
+                desde: e.tAlto, hasta: e.tFin != null ? e.tFin : e.tBajo,
+                litros: e.delta, min: Math.max(1, Math.round(e.durSeg / 60)),
+                vel: e.velMax, motor: e.motor, lat: e.lat, lon: e.lon,
+                firme: e.firme, candidato: e.candidato, veredicto: e.veredicto,
+                puntaje: e.puntaje, salvedades: e.salvedades, tanques: e.tanques,
+                nivelIni: e.nivelAntes, nivelFin: e.nivelDespues
+            })).sort((a, b) => a.desde - b.desde);
+        }
+    }
     // v8.15: tope de cordura de la serie. Un sensor que pierde senal deja el
     // nivel en 0 y la plataforma lo reporta como una descarga de cientos de
     // litros; una caida mayor que la capacidad tampoco es una extraccion.
@@ -2409,6 +2453,15 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
         // Clave manual: si el operador sabe como se llama el parametro del
         // nivel (el diagnostico lo muestra), se reconoce sin mas.
         if (opts && opts.sensor) claves[String(opts.sensor)] = 1;
+        // v8.16: capacidad real de los tanques de ESTA unidad (suma de las
+        // tablas de calibracion), para que el detector no confunda una caida
+        // grande con un sensor perdido.
+        let capU = 0;
+        try {
+            const sensU = (typeof combSensoresComb === 'function') ? combSensoresComb(sens) : {};
+            Object.keys(sensU).forEach((k) => { capU += Number(sensU[k].cap) || 0; });
+        } catch (_) { capU = 0; }
+        const optsU = (capU > 0) ? Object.assign({}, opts, { capacidadL: Math.max(120, capU * 1.15) }) : opts;
         let msgs = [];
         try { msgs = await rxFuelFetch(u.id, desde, hasta, token); }
         catch (err) {
@@ -2440,8 +2493,16 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
             ver.estado,
             detalle
         ]);
-        const evs = rxFuelDetecta(muestras, opts);
+        const evs = rxFuelDetecta(muestras, optsU);
         for (const e of evs) {
+            // En la convergencia con carnada solo entran los eventos firmes del
+            // detector nuevo (los candidatos con salvedades no deben formar
+            // puntos). Los eventos del detector clasico no traen `firme`.
+            if (opts && opts.soloFirmes && e.firme === false) continue;
+            const verTxt = e.veredicto
+                ? (((typeof COMB_VIVO_TXT !== 'undefined' && COMB_VIVO_TXT[e.veredicto]) || e.veredicto) +
+                   (e.puntaje != null ? ' ' + e.puntaje + '/7' : ''))
+                : '-';
             filas.push([
                 u.eco || String(u.id),
                 fecha(e.desde),
@@ -2450,7 +2511,8 @@ async function rxFuelCorre(unidades, desde, hasta, opts, onProg, token) {
                 rxInfFmt(e.vel),
                 (e.motor === true ? 'Encendido' : (e.motor === false ? 'Apagado' : '-')),
                 (e.lat != null && e.lon != null) ? (e.lat.toFixed(5) + ', ' + e.lon.toFixed(5)) : '',
-                rxFuelZona(e.lat, e.lon)
+                rxFuelZona(e.lat, e.lon),
+                verTxt
             ]);
             if (filas.length >= RX_FUEL_MAX_EV) break;
         }

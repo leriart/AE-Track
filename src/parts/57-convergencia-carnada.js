@@ -394,7 +394,11 @@ async function carnCorre(p) {
         }, p.token);
         evs = rec.evs;
     } else {
-        sensorRes = await rxFuelCorre(p.lista, p.desde, p.hasta, cfgF, (h, t, n, eco) => {
+        // v8.16: el detector nuevo ya descarta sensores perdidos, rebotes,
+        // consumo y tanques raros; para la carnada solo cuentan los eventos
+        // firmes (los candidatos no deben formar puntos de convergencia).
+        const cfgSensor = Object.assign({}, cfgF, { soloFirmes: true });
+        sensorRes = await rxFuelCorre(p.lista, p.desde, p.hasta, cfgSensor, (h, t, n, eco) => {
             fase(5 + Math.round((h / Math.max(1, t)) * 45), 'Sensor \u00b7 ' + h + '/' + t + (eco ? ' \u00b7 ' + eco : '') + ' \u00b7 ' + n + ' p\u00e9rdida(s)');
         }, p.token);
         evs = carnEvsDeSensor(sensorRes);

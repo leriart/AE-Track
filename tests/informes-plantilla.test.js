@@ -545,13 +545,28 @@ function execs() { return calls.filter((c) => c.m === 'report/exec_report'); }
     ok('combustible: el filtro de motor respeta encendido/apagado',
         mod.rxFuelDetecta(muestras, { litros: 10, min: 2, vel: 3, motor: 'on' }).length === 0 &&
         mod.rxFuelDetecta(muestras, { litros: 10, min: 2, vel: 3, motor: 'off' }).length === 1);
+    // v8.16: en series largas manda el detector de escalones de 56.
+    const larga = [];
+    for (let i = 0; i < 140; i++) {
+        const l = (i < 60) ? 400 : ((i < 64) ? 400 - (i - 59) * 15 : 340);
+        larga.push({ t: base + i * 60, s: 0, fuel: l, motor: false, lat: 19.4, lon: -99.1,
+            niv: { a: l / 2, b: l / 2 } });
+    }
+    const evLarga = mod.rxFuelDetecta(larga, { litros: 10, min: 2, vel: 3, motor: 'todos' });
+    ok('combustible: serie larga usa el detector de escalones y da veredicto',
+        evLarga.length === 1 && Math.abs(evLarga[0].litros - 60) < 1 &&
+        evLarga[0].firme === true && evLarga[0].veredicto === 'robo' && evLarga[0].puntaje >= 4,
+        JSON.stringify(evLarga.map((e) => ({ l: e.litros, v: e.veredicto, f: e.firme }))));
+    ok('combustible: la serie larga respeta los dos tanques',
+        evLarga.length === 1 && evLarga[0].tanques && Math.abs(evLarga[0].tanques.a - 30) < 1);
     // Ejecucion completa con el historial simulado.
     fuelMsgs = muestras.map((m) => ({ t: m.t, pos: { y: m.lat, x: m.lon, s: m.s }, params: { fuel: m.fuel, engine: 0 } }));
     APP.unidades = [{ id: 7, nm: 'CDOS.105', sens: { 5: { n: 'Nivel de combustible' } } }];
     const rf = await mod.rxFuelCorre(mod.rxFuelUnidadesTodas(base - 100), base - 100, base + 3600,
         { litros: 10, min: 2, vel: 3, motor: 'todos' }, null, null);
     ok('combustible: el reporte arma filas con la cabecera esperada',
-        rf.cols[0] === 'Unidad' && rf.cols[2] === 'Litros' && rf.filas.length === 1 &&
+        rf.cols[0] === 'Unidad' && rf.cols[2] === 'Litros' && rf.cols[8] === 'Veredicto' &&
+        rf.filas.length === 1 &&
         rf.filas[0][0] === '105' && rf.conSensor === 1 && rf.sinSensor === 0,
         JSON.stringify({ cols: rf.cols, filas: rf.filas.length, con: rf.conSensor }));
     ok('combustible: incluye la pestana de diagnostico de sensores',
