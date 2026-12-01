@@ -318,6 +318,10 @@ pierden senal.
   descarga real se queda abajo.
 - **Aviso**: severidad critica, con litros, duracion, niveles, tanques, motor y
   confianza 0-7. Suena, habla y queda en Avisos.
+- **Informe y carnada**: el informe de perdida de combustible (fuente sensor) y
+  la convergencia con carnada usan el mismo detector. La tabla de perdidas trae
+  una columna **Veredicto** con la confianza 0-7; la carnada solo toma los
+  eventos firmes para no formar puntos con falsos positivos.
 
 Se activa en **Ajustes > Reglas > Combustible en vivo**. El detalle tecnico
 (umbrales, salvedades, validacion de sensores) esta en
@@ -815,9 +819,13 @@ Estado de la flota:
   navegador pide permiso.
 - **Severidad minima**: puedes hacer que solo las alertas de cierta gravedad
   generen tarjeta/voz/pitido.
+- **Correo**: envia las alertas a una lista de correos con una API gratuita
+  (Brevo o FormSubmit). Se configura en Ajustes > Avisos > Correo, con boton
+  de prueba. Filtra por regla y severidad y tiene un tope por hora. La guia
+  completa esta en [CORREO.md](./docs/CORREO.md).
 - **No molestar**: pausa voz, pitido y tarjetas durante 30 minutos. El boton
   (campana tachada) esta en la cabecera del panel; el estado se refleja en el
-  punto de la barra.
+  punto de la barra. El correo no se pausa: es para la oficina.
 
 ## Rutas con OpenStreetMap
 

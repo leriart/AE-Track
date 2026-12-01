@@ -636,6 +636,34 @@
             '<option value="critico">Solo críticas</option>' +
             '</select>' +
             '</label>' +
+            '<h4>Correo</h4>' +
+            checkRow('c-correo-on', 'Enviar alertas por correo') +
+            '<label>Proveedor <select id="c-correo-prov">' +
+            '<option value="brevo">Brevo · gratis 300/día</option>' +
+            '<option value="formsubmit">FormSubmit · sin cuenta</option>' +
+            '</select></label>' +
+            '<label>API key de Brevo <input type="password" id="c-correo-key" autocomplete="off" spellcheck="false" placeholder="xkeysib-..." title="Solo se envía a api.brevo.com; se guarda en este navegador."></label>' +
+            '<label>Remitente verificado en Brevo <input type="email" id="c-correo-remitente" autocomplete="off" placeholder="alertas@tuempresa.com"></label>' +
+            '<label>Nombre del remitente <input type="text" id="c-correo-nombre" maxlength="60" placeholder="Rondo"></label>' +
+            '<label>Destinatarios <input type="text" id="c-correo-dest" autocomplete="off" placeholder="operaciones@empresa.com, jefe@empresa.com" title="Separa varios correos con comas"></label>' +
+            '<label>Qué alertas enviar <select id="c-correo-reglas">' +
+            '<option value="combustible">Solo robo de combustible</option>' +
+            '<option value="combustible+riesgo">Combustible y zonas de riesgo</option>' +
+            '<option value="todas">Todas las alertas</option>' +
+            '</select></label>' +
+            '<label>Severidad mínima <select id="c-correo-sev">' +
+            '<option value="medio">Media y arriba</option>' +
+            '<option value="alto">Alta y arriba</option>' +
+            '<option value="critico">Solo críticas</option>' +
+            '</select></label>' +
+            '<div class="row-grid">' +
+            numRow('c-correo-max', 'Tope de correos por hora') +
+            '</div>' +
+            '<div class="rondo-acciones" style="margin-top:6px">' +
+                '<button type="button" class="accbtn" id="c-correo-test"><span class="rondo-usym">' + UIS.alertas + '</span> Probar correo</button>' +
+            '</div>' +
+            '<span id="c-correo-status" style="font-size:11.5px;display:block;margin-top:4px"></span>' +
+            '<span style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin-top:2px">Brevo: crea la cuenta gratis, verifica el remitente y pega la API key; los destinatarios pueden ser cualquiera. FormSubmit: no necesita cuenta; el primer correo pide confirmación al destinatario. El correo sale al instante de cada alerta aceptada.</span>' +
             '<h4>Horario y vigilancia</h4>' +
             '<label>Horario activo <input type="checkbox" id="c-hor-on"></label>' +
             '<label>Desde <input type="time" id="c-hor-a"></label>' +

@@ -85,6 +85,8 @@
         if (base.geoAlertas) out.geoAlertas = Object.assign({}, base.geoAlertas, (over && over.geoAlertas) || {});
         // v8.15: combustible tambien es un grupo de opciones (informe + vivo).
         if (base.combustible) out.combustible = Object.assign({}, base.combustible, (over && over.combustible) || {});
+        // v8.16: correo es otro grupo de opciones.
+        if (base.correo) out.correo = Object.assign({}, base.correo, (over && over.correo) || {});
         return out;
     }
 

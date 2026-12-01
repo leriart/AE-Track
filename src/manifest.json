@@ -247,6 +247,10 @@
     {
       "file": "61-combustible-vivo.js",
       "chunk": "ui"
+    },
+    {
+      "file": "62-correo-alertas.js",
+      "chunk": "ui"
     }
   ]
 }

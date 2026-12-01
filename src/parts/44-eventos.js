@@ -656,6 +656,25 @@
             g('c-vel').value = APP.config.velMax;
             g('c-toastSeg').value = APP.config.toastSeg;
             g('c-sevmin').value = APP.config.severidadMin;
+            // v8.16: correo.
+            const cor = APP.config.correo || DEFAULTS.correo;
+            const cCorOn = byId('c-correo-on'); if (cCorOn) cCorOn.checked = !!cor.on;
+            const cCorProv = byId('c-correo-prov'); if (cCorProv) cCorProv.value = cor.proveedor || 'brevo';
+            const cCorKey = byId('c-correo-key'); if (cCorKey) cCorKey.value = cor.apiKey ? '********' : '';
+            const cCorRem = byId('c-correo-remitente'); if (cCorRem) cCorRem.value = cor.remitente || '';
+            const cCorNom = byId('c-correo-nombre'); if (cCorNom) cCorNom.value = cor.nombreRemitente || 'Rondo';
+            const cCorDest = byId('c-correo-dest'); if (cCorDest) cCorDest.value = cor.destinatarios || '';
+            const cCorReg = byId('c-correo-reglas'); if (cCorReg) cCorReg.value = cor.reglas || 'combustible';
+            const cCorSev = byId('c-correo-sev'); if (cCorSev) cCorSev.value = cor.sevMin || 'alto';
+            const cCorMax = byId('c-correo-max'); if (cCorMax) cCorMax.value = cor.maxHora != null ? cor.maxHora : 20;
+            const cCorEst = byId('c-correo-status');
+            if (cCorEst) {
+                const est = (typeof correoEstado === 'function') ? correoEstado() : null;
+                cCorEst.textContent = est && est.ultimoError
+                    ? ('Último error: ' + est.ultimoError)
+                    : (est && est.ultimoOk ? ('Último envío: ' + new Date(est.ultimoOk).toLocaleString()) : '');
+                cCorEst.style.color = est && est.ultimoError ? 'var(--rondo-bad, #b30b27)' : 'var(--rondo-fg-dim)';
+            }
             g('c-voz').checked = !!APP.config.voice;
             g('c-voz-lang').value = APP.config.voiceLang || 'es-MX';
             g('c-voz-motor').value = APP.config.vozMotor || 'web';
@@ -851,6 +870,40 @@
         // Guardar en la pestana de Avisos.
         const vozTestBtn = byId('c-voz-test');
         if (vozTestBtn) vozTestBtn.addEventListener('click', () => probarVoz());
+        // v8.16: probar correo con lo que hay en el formulario, aunque no se
+        // haya pulsado Guardar. La key enmascarada usa la guardada.
+        const correoTestBtn = byId('c-correo-test');
+        if (correoTestBtn) correoTestBtn.addEventListener('click', async () => {
+            const g = (id) => byId(id);
+            const base = (typeof correoConfig === 'function') ? correoConfig() : {};
+            const cfg = Object.assign({}, base, {
+                on: true,
+                proveedor: ((g('c-correo-prov') || {}).value === 'formsubmit') ? 'formsubmit' : 'brevo',
+                remitente: String((g('c-correo-remitente') || {}).value || '').trim(),
+                nombreRemitente: String((g('c-correo-nombre') || {}).value || 'Rondo').trim() || 'Rondo',
+                destinatarios: String((g('c-correo-dest') || {}).value || ''),
+                reglas: (g('c-correo-reglas') || {}).value || 'combustible',
+                sevMin: (g('c-correo-sev') || {}).value || 'alto',
+                maxHora: 20
+            });
+            const keyEl = g('c-correo-key');
+            if (keyEl) {
+                const v = String(keyEl.value || '').trim();
+                cfg.apiKey = (v && v !== '********') ? v : (base.apiKey || '');
+            }
+            const st = g('c-correo-status');
+            if (st) { st.textContent = 'Enviando correo de prueba…'; st.style.color = 'var(--rondo-fg-dim)'; }
+            let res = null;
+            try { res = await correoPrueba(cfg); } catch (e) { res = { ok: false, error: (e && e.message) || 'error de red' }; }
+            if (st) {
+                st.textContent = res && res.ok
+                    ? 'Correo de prueba enviado. Revisa la bandeja y la carpeta de spam.'
+                    : ('No se pudo enviar: ' + ((res && res.error) || 'error'));
+                st.style.color = (res && res.ok) ? 'var(--rondo-ok, #2e7d32)' : 'var(--rondo-bad, #b30b27)';
+            }
+            if (res && res.ok) adviceOk('Correo de prueba enviado');
+            else adviceErr('Correo', (res && res.error) || 'no se pudo enviar');
+        });
         const vozStopBtn = byId('c-voz-detener');
         if (vozStopBtn) vozStopBtn.addEventListener('click', () => _ttsDetener());
 
@@ -970,6 +1023,22 @@
             cf.velMax = Math.max(10, isoNum(g('c-vel').value, cf.velMax));
             cf.toastSeg = Math.max(3, isoNum(g('c-toastSeg').value, cf.toastSeg));
             cf.severidadMin = g('c-sevmin').value;
+            // v8.16: correo. La API key enmascarada ('********') conserva la
+            // anterior; una key nueva se guarda tal cual.
+            if (!cf.correo || typeof cf.correo !== 'object') cf.correo = Object.assign({}, DEFAULTS.correo);
+            const cCorOnEl = byId('c-correo-on'); if (cCorOnEl) cf.correo.on = !!cCorOnEl.checked;
+            const cCorProvEl = byId('c-correo-prov'); if (cCorProvEl) cf.correo.proveedor = (cCorProvEl.value === 'formsubmit') ? 'formsubmit' : 'brevo';
+            const cCorKeyEl = byId('c-correo-key');
+            if (cCorKeyEl) {
+                const v = String(cCorKeyEl.value || '').trim();
+                if (v && v !== '********') cf.correo.apiKey = v;
+            }
+            const cCorRemEl = byId('c-correo-remitente'); if (cCorRemEl) cf.correo.remitente = String(cCorRemEl.value || '').trim().slice(0, 160);
+            const cCorNomEl = byId('c-correo-nombre'); if (cCorNomEl) cf.correo.nombreRemitente = String(cCorNomEl.value || 'Rondo').trim().slice(0, 60) || 'Rondo';
+            const cCorDestEl = byId('c-correo-dest'); if (cCorDestEl) cf.correo.destinatarios = String(cCorDestEl.value || '').slice(0, 600);
+            const cCorRegEl = byId('c-correo-reglas'); if (cCorRegEl) cf.correo.reglas = cCorRegEl.value || 'combustible';
+            const cCorSevEl = byId('c-correo-sev'); if (cCorSevEl) cf.correo.sevMin = cCorSevEl.value || 'alto';
+            const cCorMaxEl = byId('c-correo-max'); if (cCorMaxEl) cf.correo.maxHora = clamp(isoNum(cCorMaxEl.value, cf.correo.maxHora), 1, 200);
             // Texto del boton Probar voz (truncado a 180 chars por el input).
             const vozTestEl = byId('c-voz-test-text');
             if (vozTestEl) cf.vozTest = String(vozTestEl.value || '').trim().slice(0, 180) || DEFAULTS.vozTest;

@@ -6,7 +6,7 @@ Referencia generada automaticamente desde `DEFAULTS`
 usa `APP.config`, asi que puedes consultarla desde la consola del navegador
 (`APP.config.pollMs`).
 
-Total: **107 claves**.
+Total: **108 claves**.
 
 | Clave | Tipo | Valor por defecto | Descripcion |
 | --- | --- | --- | --- |
@@ -110,6 +110,7 @@ Total: **107 claves**.
 | `geocercaEstableSeg` | number | `15` | v6.0.2: segundos que debe sostenerse un cambio de geocerca antes de avisar ENTER/EXIT. Evita el parpadeo de avisos cuando el GPS oscila en el borde de una geocerca. |
 | `geoAlertas` | object | `{ porZona: Object.freeze({}), alcance: 'vigiladas', severidad: 'medio', disparo: 'paso', minMin: 2, motorMin: 1… }` | al detenerse o al detenerse con el motor apagado. porZona: nombre de la geocerca -> ajustes; reglas.geoAlerta es el interruptor maestro de todas ellas. |
 | `combustible` | object | `{ on: false, litrosMin: 3, ventanaMin: 2, ritmoMax: 60, radioM: 30, reversionMin: 5, llenadoMin: 30, fugaRitmo:… }` | ver docs/COMBUSTIBLE.md. Apagada por defecto: se enciende en Ajustes > Reglas > Combustible en vivo. Los tunables del informe son los de COMB_DEF; los del vivo, los de COMB_VIVO_DEF. |
+| `correo` | object | `{ on: false, proveedor: 'brevo', apiKey: '', remitente: '', nombreRemitente: 'Rondo', destinatarios: '', reglas… }` | v8.16: alertas por correo con una API gratuita. Apagado por defecto. La API key vive en el localStorage de este navegador, igual que la de IA; solo se envia al endpoint del proveedor elegido. |
 | `desvioMunicipio` | boolean | `true` | v5.15: tolerancia de desvio por municipio. Mientras la unidad siga DENTRO de un municipio por el que pasa su ruta (o una de sus paradas), el desvio no se marca hasta desvioMunicipioM metros. |
 | `desvioMunicipioM` | number | `3000` |  |
 | `paradaLlegadaM` | number | `150` | v5.15: radio (m) para considerar "llego" a cada parada del plan. |
