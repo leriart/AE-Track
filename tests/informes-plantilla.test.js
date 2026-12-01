@@ -699,8 +699,8 @@ function execs() { return calls.filter((c) => c.m === 'report/exec_report'); }
         rPlat.cols.length === 14 && rPlat.cols[2] === 'Coordenadas' && rPlat.cols[5] === 'Duración' &&
         rPlat.cols[12] === 'Veredicto' && rPlat.cols[13] === 'Motivo', JSON.stringify(rPlat.cols));
     ok('combustible plataforma: la tabla principal solo trae lo que parece robo',
-        rPlat.filas.length === 3 && rPlat.filas.every((f) => f[12] === 'Robo probable' || f[12] === 'Sospechoso') &&
-        rPlat.robos + rPlat.sospechas === 3, JSON.stringify(rPlat.filas.map((f) => f[12])));
+        rPlat.filas.length === 2 && rPlat.filas.every((f) => f[12] === 'Robo probable' || f[12] === 'Sospechoso') &&
+        rPlat.robos + rPlat.sospechas === 2, JSON.stringify(rPlat.filas.map((f) => f[12])));
     ok('combustible plataforma: el evento duplicado en IZQ cuenta una sola vez',
         rPlat.filas.filter((f) => f[6] === '69,92 l').length === 1, JSON.stringify(rPlat.filas.map((f) => f[6])));
     const fA = rPlat.filas.filter((f) => f[6] === '69,92 l')[0];
@@ -709,7 +709,8 @@ function execs() { return calls.filter((c) => c.m === 'report/exec_report'); }
         fA[5] === '0:03:00' && fA[7] === '86,34 l' && fA[8] === '16,42 l' && fA[9] === '23,3' &&
         fA[11] === 'DIESEL TOTAL' && fA[12] === 'Robo probable', JSON.stringify(fA));
     ok('combustible plataforma: descartados con su motivo (falla de sensor, consumo lento, en movimiento)',
-        t1r.filas.length === 3 && rPlat.descartados === 3 &&
+        t1r.filas.length === 4 && rPlat.descartados === 4 &&
+        t1r.filas.some((f) => f[12] === 'Menor al umbral') &&
         t1r.filas.some((f) => f[12] === 'Falla de sensor' && /perdi/.test(f[13])) &&
         t1r.filas.some((f) => f[12] === 'Consumo o fuga lenta' && f[5] === '3:44:00') &&
         t1r.filas.some((f) => f[12] === 'En movimiento' && /45/.test(f[13])),
@@ -721,7 +722,7 @@ function execs() { return calls.filter((c) => c.m === 'report/exec_report'); }
     ok('combustible plataforma: el lugar repetido queda dicho en el motivo',
         /lugar repetido: 2 descargas/.test(fA[13]), fA[13]);
     ok('combustible plataforma: litros en robo suma solo robos y sospechas',
-        Math.abs(rPlat.litrosRobo - (69.92 + 75.96 + 12)) < 0.01, String(rPlat.litrosRobo));
+        Math.abs(rPlat.litrosRobo - (69.92 + 75.96)) < 0.01, String(rPlat.litrosRobo));
 
     // ── Piezas puras del analisis ──
     ok('fecha: formato corto mes/dia/anio de la plataforma (10/14/26 13:22)', (function () {

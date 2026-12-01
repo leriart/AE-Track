@@ -310,14 +310,14 @@ ok('clasifica: el movimiento se marca como consumo', clsMar.veredicto === 'consu
 
 const unTanque = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), {});
 unTanque.forEach((m) => { m.tanques = { a: (m.nivel === 400 ? 400 : m.nivel), b: 200 }; });
-const evUnT = mod.combDetectaVivo(unTanque);
+const evUnT = mod.combDetectaVivo(unTanque, { puntajeMin: 0 });
 ok('vivo: un solo tanque no es firme', evUnT.length === 1 && !evUnT[0].firme && evUnT[0].salvedades.indexOf('tanque_unico') >= 0);
 
 // Un tanque que deja de venir en los mensajes parte el total y parece una
 // descarga: tiene que quedar como fallo de sensor.
 const tanqueDesaparece = serieViva(140, (i) => (i < 60 ? 400 : (i < 64 ? 400 - (i - 59) * 15 : 340)), { dosTanques: true });
 tanqueDesaparece.forEach((m) => { if (m.nivel < 400) m.tanques = { a: m.nivel - 170 }; });
-const evDesp = mod.combDetectaVivo(tanqueDesaparece);
+const evDesp = mod.combDetectaVivo(tanqueDesaparece, { puntajeMin: 0 });
 ok('vivo: un tanque que desaparece es fallo de sensor', evDesp.length === 1 && !evDesp[0].firme &&
     evDesp[0].salvedades.indexOf('sensor_perdido') >= 0, JSON.stringify(evDesp.map((e) => e.salvedades)));
 

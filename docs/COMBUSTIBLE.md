@@ -93,16 +93,23 @@ Cada incidencia del informe puede salir en su **propia hoja A4**, con:
   coordenadas y fuente**.
 - Una **grafica del nivel** con las tres zonas sombreadas (**antes, durante la
   perdida y despues**), marcas de inicio y fin, litros y horas.
-- Un **mapa de calles** con la traza de la unidad y el punto rojo de la
-  incidencia. Si la imagen no carga, cae a un croquis SVG con la traza, la
-  escala y las coordenadas. El mapa se pide en espanol (`lang=es_ES`).
+- Un **croquis con la traza** de la unidad y el punto rojo de la incidencia,
+  con escala y coordenadas. Es SVG: se dibuja siempre, tambien al imprimir. En
+  el pie quedan los enlaces a OpenStreetMap y Google Maps. El correo usa un
+  mapa de calles estatico (en espanol) para los clientes que no dibujan SVG.
 
 El boton **Incidencias** del informe abre las hojas en pantalla y el **PDF**
 las agrega al final, una por pagina. No hay tope practico: 200 incidencias son
 200 hojas (el informe guarda detalle hasta 300; el resto se lista en la tabla).
-El mapa usa el servicio estatico de Yandex (gratuito, sin clave) y la grafica
-del correo usa QuickChart. Ambos son solo imagenes: no envian datos de la flota
-a Rondo.
+
+Los criterios del informe de robo son **fijos** (no se editan en pantalla):
+caida de **25 L** o mas, meseta estable de **30 min** antes y **15 min** despues,
+unidad parada a **3 km/h** o menos, **sin recuperacion** en 2 h, ambos tanques de
+acuerdo y confianza **5/7** como minimo. Los eventos que no cumplen no se
+imprimen: quedan como candidatos en la tabla o en la pestana de descartados.
+
+La grafica del correo usa QuickChart y el mapa estatico de Yandex; son solo
+imagenes y no envian datos de la flota a Rondo.
 
 ### Chofer
 

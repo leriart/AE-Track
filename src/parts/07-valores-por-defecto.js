@@ -238,7 +238,7 @@
             // tope de cordura para el total de tanques (L)
             capacidadVivo: 900,
             // puntaje minimo 0-7 para avisar
-            puntajeMin: 4,
+            puntajeMin: 5,
             // horas minimas entre dos avisos de la misma unidad
             cooldownVivoMin: 180,
             // un evento mas viejo que N min ya no se avisa (evita alarmas

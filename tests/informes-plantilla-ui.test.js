@@ -149,7 +149,7 @@ function chipEn(que, v) {
     // opciones cuando esta seleccionada.
     ok('la plantilla integrada de combustible esta y muestra sus opciones',
         /Perdida de combustible/.test(html) && /id="rgi-fuel-litros"/.test(html) &&
-        /id="rgi-fuel-min"/.test(html) && /data-fuelmotor="off"/.test(html),
+        /id="rgi-fuel-litros"[^>]*disabled/.test(html) && /data-fuelmotor="off"/.test(html),
         html.slice(html.indexOf('rgi-fuel-litros') - 40, html.indexOf('rgi-fuel-litros') + 60));
 
     // 3) Con datos, aparecen tabla y salidas.

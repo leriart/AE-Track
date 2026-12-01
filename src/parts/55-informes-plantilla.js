@@ -58,11 +58,11 @@ const RX_INF = {
     tablasSel: {},       // tablas de la plantilla a calcular (nombre interno -> 1); vacio = todas
     // V8.1: opciones del reporte extra "Perdida de combustible".
     fuel: {
-        litros: 10,      // caida de nivel que ya cuenta como perdida
+        litros: 25,      // caida minima de robo (fijo, no editable)
         min: 2,          // ventana (min) en la que se produce la caida
         vel: 3,          // km/h: por debajo, la unidad esta detenida
         tasa: 3,         // L/min: ritmo minimo de una extraccion (fuente plataforma)
-        recuperaMin: 30, // min: si el nivel vuelve al de antes, se descarta
+        recuperaMin: 120, // min: si el nivel vuelve antes, se descarta (fijo)
         recuperaPlat: true, // verificar la recuperacion leyendo el historial (plataforma)
         motor: 'todos',  // 'todos' | 'on' (encendido) | 'off' (apagado)
         marca: '(SC)',   // solo unidades cuyo nombre contenga esta marca
@@ -1922,6 +1922,18 @@ const RX_FUEL_RE = /(COMBUSTIBLE|FUEL|DIESEL|GASOLINA|GASOLINE|NIVEL|TANQUE|TANK
 // fragmento y este nucleo debe poder probarse aislado).
 const RX_FUEL_MOTOR_KEYS = ['engine', 'ignition', 'acc', 'motor', 'encendido', 'engineoperation', 'ignicion'];
 const RX_FUEL_COLS = ['Unidad', 'Fecha y hora', 'Litros', 'Minutos', 'Velocidad', 'Motor', 'Coordenadas', 'Zona', 'Veredicto'];
+// v8.18: criterios FIJOS del informe de robo. No se editan desde la pantalla:
+// un descenso de 10 L en un tanque de 800 L es ruido, y un tanque que cae a 0
+// es un sensor roto, no un robo. Solo pasa lo que tiene evidencia completa.
+const RX_FUEL_ROBO = Object.freeze({
+    litros: 25,        // caida minima real
+    antMin: 30,        // meseta estable antes
+    postMin: 15,       // meseta estable despues (confirmacion)
+    estabL: 3,         // desviacion maxima dentro de una meseta
+    vel: 3,            // km/h: la unidad debe estar parada
+    recuperaMin: 120,  // si el nivel vuelve antes, no es una perdida
+    puntajeMin: 5      // confianza 5/7 o mas (escala del detector de pasos)
+});
 // Tabla de diagnostico: una fila por unidad con el veredicto del sensor.
 const RX_FUEL_SENS_COLS = ['Unidad', 'Distancia km', 'Litros', 'L/100km', 'Muestras', 'Estado', 'Detalle'];
 // ── Lectura del mensaje ─────────────────────────────────────────────────
@@ -2218,14 +2230,14 @@ function rxFuelDetecta(msgs, opts) {
                 t: m.t, nivel: m.fuel, tanques: m.niv || null,
                 s: m.s, motor: m.motor, lat: m.lat, lon: m.lon
             })), {
-                litrosMin: th,
-                antMin: (Number(o.antMin) > 0) ? Number(o.antMin) : 30,
-                postMin: (Number(o.postMin) > 0) ? Number(o.postMin) : 15,
-                estabL: (Number(o.estabL) > 0) ? Number(o.estabL) : 3,
-                velMax: vel,
-                recuperaMin: (Number(o.recuperaMin) > 0) ? Number(o.recuperaMin) : 30,
+                litrosMin: RX_FUEL_ROBO.litros,
+                antMin: RX_FUEL_ROBO.antMin,
+                postMin: RX_FUEL_ROBO.postMin,
+                estabL: RX_FUEL_ROBO.estabL,
+                velMax: RX_FUEL_ROBO.vel,
+                recuperaMin: RX_FUEL_ROBO.recuperaMin,
                 capacidadL: Number(o.capacidadL) || 900,
-                puntajeMin: 0
+                puntajeMin: RX_FUEL_ROBO.puntajeMin
             });
             nuevoOk = true;
         } catch (_) { nuevoOk = false; }
@@ -2233,6 +2245,12 @@ function rxFuelDetecta(msgs, opts) {
             return vivo.filter((e) => {
                 if (motor === 'on' && e.motor !== true) return false;
                 if (motor === 'off' && e.motor !== false) return false;
+                // Solo robos con evidencia completa: firme, >=25 L y confianza
+                // 5/7. Los candidatos (tanque unico, sensor perdido, rebote,
+                // movimiento, 10 L) no entran al informe ni a las hojas.
+                if (!e.firme) return false;
+                if (Number(e.delta) < RX_FUEL_ROBO.litros) return false;
+                if (e.puntaje != null && Number(e.puntaje) < RX_FUEL_ROBO.puntajeMin) return false;
                 return true;
             }).map((e) => ({
                 desde: e.tAlto, hasta: e.tFin != null ? e.tFin : e.tBajo,
@@ -2819,13 +2837,9 @@ function rxFuelIncidenciaHTML(inc, n, total) {
         ? 'https://www.google.com/maps?q=' + Number(inc.lat).toFixed(5) + ',' + Number(inc.lon).toFixed(5)
         : '';
     const num = 'Incidencia ' + n + (total ? ' de ' + total : '');
-    const mapUrl = rxFuelMapaURL(inc, 640, 300);
-    const onerr = "this.style.display='none';var f=this.parentNode.querySelector('.rx-inc-mapa-fallback');if(f)f.style.display='block'";
-    const mapaHtml = mapUrl
-        ? ('<div class="rx-inc-mapa"><img src="' + esc(mapUrl) + '" alt="Mapa de la incidencia" loading="lazy" onerror="' + onerr + '">' +
-            '<div class="rx-inc-mapa-fallback" style="display:none">' + rxFuelMapaSVG(inc) + '</div>' +
-            '<div class="rx-inc-mapa-pie">Mapa \u00a9 Yandex</div></div>')
-        : rxFuelMapaSVG(inc);
+    // v8.18: el mapa de la hoja es SVG (siempre se dibuja, tambien al imprimir).
+    // La imagen de calles se usa en el correo; aqui quedan los enlaces.
+    const mapaHtml = rxFuelMapaSVG(inc, 680, 260);
     return '<section class="rx-inc-hoja">' +
         '<div class="rx-inc-top"><div class="rx-inc-marca">Rondo \u00b7 Combustible</div><div class="rx-inc-num">' + num + '</div></div>' +
         '<h2 class="rx-inc-tit">' + esc(inc.eco || 'Unidad') + ' \u00b7 ' + esc(ver) + '</h2>' +
@@ -3566,7 +3580,15 @@ async function rxFuelAplicaRecuperacion(an, cfg, token) {
 // lugares repetidos.
 async function rxFuelCorrePlataforma(tpl, unidades, desde, hasta, def, onProg, token, cfg) {
     const t0 = Date.now();
-    const conf = cfg || RX_INF.fuel;
+    // v8.18: criterios fijos de robo para la fuente plataforma. La plantilla
+    // puede traer su propio minimo (20 L); aqui se exige el mismo corte que el
+    // sensor para que las dos fuentes cuenten lo mismo.
+    const conf = Object.assign({}, cfg || RX_INF.fuel, {
+        litros: RX_FUEL_ROBO.litros,
+        vel: RX_FUEL_ROBO.vel,
+        recuperaMin: RX_FUEL_ROBO.recuperaMin,
+        tasa: 3
+    });
     const rec = await rxFuelRecolecta(tpl, unidades, desde, hasta, def, onProg, token);
     const evs = rec.evs;
     const an = rxFuelAnalizaDescargas(evs, conf);
@@ -3586,6 +3608,10 @@ async function rxFuelCorrePlataforma(tpl, unidades, desde, hasta, def, onProg, t
         });
         for (const e of (an.rel || []).slice(0, RX_FUEL_DET_MAX)) {
             if (token && token.cancelado) break;
+            // v8.18: hoja solo para robos firmes y >=25 L. Las sospechas se
+            // quedan en la tabla (con su veredicto), no en el informe impreso.
+            if (!e.cls || !e.cls.firme) continue;
+            if (!(Number(e.litros) >= RX_FUEL_ROBO.litros)) continue;
             const uid = Number(e.uid);
             if (!uid || !e.ms0) continue;
             const raw = porId[String(e.uid)] || null;
@@ -3929,27 +3955,27 @@ function abrirInformesPlantilla(origen) {
                         '</span></div>';
                     const opcionesSensor = usarPlat ? '' :
                         ('<div class="rgi-row"><span class="rgi-lb">Caida</span>' +
-                        '<span class="rgi-num"><input type="number" min="1" step="1" id="rgi-fuel-litros" value="' + esc(String(RX_INF.fuel.litros)) + '"' + dis + '> litros</span>' +
-                        '<span class="rgi-num">en <input type="number" min="1" max="60" step="1" id="rgi-fuel-min" value="' + esc(String(RX_INF.fuel.min)) + '"' + dis + '> min</span>' +
-                        '<span class="rgi-num">parada a <input type="number" min="0" max="40" step="1" id="rgi-fuel-vel" value="' + esc(String(RX_INF.fuel.vel)) + '"' + dis + '> km/h</span></div>' +
+                        '<span class="rgi-num"><input type="number" min="1" step="1" id="rgi-fuel-litros" value="' + esc(String(RX_INF.fuel.litros)) + '"' + dis + ' disabled> litros</span>' +
+                        '<span class="rgi-num">meseta 30 min / confirmación 15 min</span>' +
+                        '<span class="rgi-num">parada a <input type="number" min="0" max="40" step="1" id="rgi-fuel-vel" value="' + esc(String(RX_INF.fuel.vel)) + '"' + dis + ' disabled> km/h</span></div>' +
                         '<div class="rgi-row"><span class="rgi-lb">Calibrar</span>' +
                         '<span class="rgi-num">defectuoso si recorre <input type="number" min="1" max="2000" step="1" id="rgi-fuel-km" value="' + esc(String(RX_INF.fuel.km)) + '"' + dis + '> km sin bajar</span>' +
                         '<span class="rgi-num">consumo min <input type="number" min="0" max="100" step="0.1" id="rgi-fuel-l100" value="' + esc(String(RX_INF.fuel.l100)) + '"' + dis + '> L/100km</span></div>' +
                         '<div class="rgi-row"><span class="rgi-lb">Motor</span><div class="rgi-chips">' +
                         fOption('todos', 'Da igual') + fOption('on', 'Encendido') + fOption('off', 'Apagado') + '</div></div>' +
                         '<div class="rgi-row"><span class="rgi-lb"></span><span class="rgi-gen-hint">' +
-                        esc('Cuenta la caida de nivel con la unidad totalmente detenida (motor encendido o apagado). Perdida de referencia: 10 litros en 1-2 minutos. La pestana Sensores marca los sensores defectuosos o alterados.') +
+                        esc('Cuenta la caida de nivel con la unidad totalmente detenida (motor encendido o apagado). Criterio fijo de robo: 25 L, meseta de 30 min, confirmacion de 15 min y confianza 5/7. La pestana Sensores marca los sensores defectuosos o alterados.') +
                         '</span></div>');
                     const opcionesPlat = !usarPlat ? '' :
                         ('<div class="rgi-row"><span class="rgi-lb">Robo</span>' +
-                        '<span class="rgi-num">desde <input type="number" min="1" step="1" id="rgi-fuel-litros" value="' + esc(String(RX_INF.fuel.litros)) + '"' + dis + '> litros</span>' +
-                        '<span class="rgi-num">a <input type="number" min="0.5" step="0.5" id="rgi-fuel-tasa" value="' + esc(String(RX_INF.fuel.tasa)) + '"' + dis + '> L/min o m\u00e1s</span>' +
-                        '<span class="rgi-num">parada a <input type="number" min="0" max="40" step="1" id="rgi-fuel-vel" value="' + esc(String(RX_INF.fuel.vel)) + '"' + dis + '> km/h</span></div>' +
+                        '<span class="rgi-num">desde <input type="number" min="1" step="1" id="rgi-fuel-litros" value="' + esc(String(RX_INF.fuel.litros)) + '"' + dis + ' disabled> litros</span>' +
+                        '<span class="rgi-num">a <input type="number" min="0.5" step="0.5" id="rgi-fuel-tasa" value="' + esc(String(RX_INF.fuel.tasa)) + '"' + dis + ' disabled> L/min o m\u00e1s</span>' +
+                        '<span class="rgi-num">parada a <input type="number" min="0" max="40" step="1" id="rgi-fuel-vel" value="' + esc(String(RX_INF.fuel.vel)) + '"' + dis + ' disabled> km/h</span></div>' +
                         '<div class="rgi-row"><span class="rgi-lb"></span><span class="rgi-gen-hint">' +
                         esc('Rondo une los sensores (IZQ, DER y DIESEL TOTAL son el mismo evento) y descarta lo que no es robo: sensor que cae a 0, unidad en movimiento y bajadas lentas (consumo, equipo de fr\u00edo o fuga). Lo descartado queda en su pesta\u00f1a, con el motivo.') +
                         '</span></div>');
                     const filaRecup = '<div class="rgi-row"><span class="rgi-lb">Recuperaci\u00f3n</span>' +
-                        '<span class="rgi-num">si el nivel vuelve en <input type="number" min="2" max="180" step="1" id="rgi-fuel-recup" value="' + esc(String(RX_INF.fuel.recuperaMin)) + '"' + dis + '> min se descarta</span>' +
+                        '<span class="rgi-num">si el nivel vuelve en <input type="number" min="2" max="180" step="1" id="rgi-fuel-recup" value="' + esc(String(RX_INF.fuel.recuperaMin)) + '"' + dis + ' disabled> min se descarta</span>' +
                         (usarPlat ? '<button type="button" class="rgi-chip' + (RX_INF.fuel.recuperaPlat ? ' activo' : '') + '" id="rgi-fuel-recup-plat"' + dis +
                             ' title="Lee el historial del sensor despues de cada descarga y descarta la que vuelve al nivel o el trasvase entre tanques (mas lento)">Verificar en el historial</button>' : '<span class="rgi-gen-hint">Se descarta tambien el trasvase: un tanque baja y el otro sube lo mismo.</span>') +
                         '</div>';

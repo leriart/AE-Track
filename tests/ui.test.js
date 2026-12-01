@@ -822,9 +822,10 @@ ok('informes: el code 7 (plantilla que exige un filtro) reintenta con la definic
 ok('informes: la convergencia con carnada descarta geocercas, excluye bases y cruza toda la flota',
     /geoDescarta/.test(src) && /maxUnid/.test(src) && /rxFuelZona\(e\.lat, e\.lon\)/.test(src) &&
     /p\.flota && p\.flota\.length/.test(src) && /n\.unidades\.length > cfg\.maxUnid/.test(src) && /enHora/.test(src));
-ok('informes: el reporte de combustible detecta 10 L en 1-2 min con la unidad parada',
+ok('informes: el reporte de combustible usa criterios fijos de robo',
     /function rxFuelDetecta\(msgs, opts\)/.test(src) && /function rxFuelCorre\(unidades, desde, hasta, opts, onProg, token\)/.test(src) &&
-    /id="rgi-fuel-litros"/.test(src) && /id="rgi-fuel-min"/.test(src) && /data-fuelmotor=/.test(src) &&
+    /RX_FUEL_ROBO/.test(src) && /litros: 25/.test(src) && /puntajeMin: 5/.test(src) &&
+    /id="rgi-fuel-litros"/.test(src) && /data-fuelmotor=/.test(src) &&
     /messages\/load_interval/.test(src) && /flags: 0, flagsMask: 0xFF00/.test(src));
 ok('informes: filtro por marca de sensor y anti-rebote',
     /id="rgi-fuel-marca"/.test(src) && /function rxFuelFiltraMarca/.test(src) &&

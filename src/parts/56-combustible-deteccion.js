@@ -572,7 +572,7 @@ const COMB_VIVO_DEF = Object.freeze({
     repostajeL: 15,     // subida (L) que delata un repostaje cercano
     capacidadL: 900,    // tope de cordura para una flota de tractocamiones
     fusionMin: 30,      // dos escalones a menos de N min son el mismo evento
-    puntajeMin: 4       // puntaje minimo para avisar
+    puntajeMin: 5       // puntaje minimo para avisar (confianza 5/7)
 });
 const COMB_VIVO_TXT = Object.freeze({
     robo: 'Descarga no autorizada',
