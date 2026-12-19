@@ -7301,7 +7301,12 @@
                 focusHandler();
                 // v6.19.7: si en modo rendimiento se pauso el polling estando
                 // oculta, al volver se refresca una vez para no quedar obsoleto.
-                if (APP.config.rendimientoPagina) { try { refresh(); } catch (_) { /* noop */ } }
+                // Tambien se recoge lo que la plataforma haya podido dejar
+                // pendiente mientras la pestana estaba oculta (clones del mapa).
+                if (APP.config.rendimientoPagina) {
+                    try { rxPerfOptimizaDom(); } catch (_) { /* noop */ }
+                    try { refresh(); } catch (_) { /* noop */ }
+                }
             }
         });
         // Las ventanas de unidad pueden restaurarse despues de cargar la pagina;
