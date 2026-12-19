@@ -491,7 +491,7 @@
     // @version del propio archivo en el arranque (ver autodetectarVER()).
     // Mantener sincronizado al bumpear la version (tests/ui.test.js lo
     // verifica).
-    const VER = '8.18.0';
+    const VER = '8.18.1';
     const UPDATE_URL = 'https://raw.githubusercontent.com/leriart/AE-Track/main/rondo.user.js';
     const UPDATE_URL_DEV = 'https://raw.githubusercontent.com/leriart/AE-Track/dev/rondo.user.js';
     const UPDATE_CHANGELOGS_API = 'https://api.github.com/repos/leriart/AE-Track/contents/changelogs';
@@ -726,9 +726,6 @@
         // pintan, imagenes diferidas, transiciones baratas). No toca la red ni
         // el JS de la plataforma; se apaga desde Ajustes.
         rendimientoPagina: true,
-        // v8.18: abre el monitoreo en modo ligero (mapa Canvas 2D y lista
-        // virtualizada) al iniciar. Opt-in: apagado por defecto.
-        modoLigero: false,
         idiomaPlataforma: false,
         escalaUI: 1,
         contornos: true,
@@ -1234,6 +1231,11 @@
         revelado: readObject(LS.revelado, {})
     };
     APP.panelHidden = !APP.config.panelVisible;
+    // v8.18.1: el modo ligero superpuesto se retiro; si quedo la clave en
+    // configuraciones guardadas, se limpia para no arrastrarla en backups.
+    if (Object.prototype.hasOwnProperty.call(APP.config, 'modoLigero')) {
+        try { delete APP.config.modoLigero; writeJSON(LS.cfg, APP.config); } catch (_) { /* noop */ }
+    }
     APP.orden = readSessionArray(SS.orden, [], null);
     APP.ordenModo = '';
     APP.barra.botones = Object.assign({ main: true, panel: true, close: true }, APP.barra.botones || {});
