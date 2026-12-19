@@ -5895,7 +5895,10 @@ ta.value = '';
         }
         // Se aplica a :root, html y body para ganar a las variables del skin
         // que la plataforma declare en cualquiera de esos niveles.
-        el.textContent = ':root,html,body{\n' + decl.join('\n') + '\n}\n' + comp + '\n';
+        // No reescribir si el CSS es identico: reasignar textContent obliga a
+        // reparsear la hoja entera (44 KB) aunque el tema no haya cambiado.
+        const cssEstilo = ':root,html,body{\n' + decl.join('\n') + '\n}\n' + comp + '\n';
+        if (el.textContent !== cssEstilo) el.textContent = cssEstilo;
     }
     // ── Capa de rendimiento de la pagina (CSS + DOM) ───────────────────
     // No toca la red ni el JS de la plataforma. Ataca lo que de verdad
@@ -5911,7 +5914,7 @@ ta.value = '';
     const RX_PERF_MAPA_SEL = '.leaflet-container,.leaflet-pane,.MicrosoftMap,.wln-map,.mapboxgl-map,#map,.map,.map-container';
     // A partir de cuantos hijos una lista se considera "grande".
     const RX_PERF_MIN_HIJOS = 40;
-    let _rxPerfObs = null, _rxPerfUltimo = 0, _rxPerfMapaPend = false;
+    let _rxPerfObs = null, _rxPerfUltimo = 0;
     function rxPerfEsRondo(el) {
         try { return !!(el && el.closest && el.closest(RX_PERF_RONDO_SEL)); } catch (_) { return false; }
     }
@@ -5956,24 +5959,6 @@ ta.value = '';
             }
         } catch (_) { /* noop */ }
         return quitados;
-    }
-    // La poda va en el siguiente frame (no en medio del constructor de
-    // Mapbox) y se agrupa para no repetirse si llegan varios lotes seguidos.
-    function rxPerfProgramaPodarMapas() {
-        if (_rxPerfMapaPend) return;
-        _rxPerfMapaPend = true;
-        const ejecutar = () => {
-            _rxPerfMapaPend = false;
-            if (!(APP.config && APP.config.rendimientoPagina)) return;
-            rxPerfPodarMapas();
-        };
-        try {
-            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(ejecutar);
-            else setTimeout(ejecutar, 60);
-        } catch (_) {
-            _rxPerfMapaPend = false;
-            try { setTimeout(ejecutar, 60); } catch (_) { /* noop */ }
-        }
     }
     // Imagenes fuera de pantalla: el navegador no las descarga hasta que se
     // acercan (menos red, menos memoria de imagenes decodificadas). Si el
@@ -6068,8 +6053,11 @@ ta.value = '';
                 if (!(APP.config && APP.config.rendimientoPagina)) return;
                 // La poda del mapa se hace en cuanto llega una mutacion: el
                 // bucle de Mapbox puede añadir clones cada ~90 ms y esperar
-                // 3 s dejaria crecer cientos de canvas.
-                rxPerfProgramaPodarMapas();
+                // 3 s dejaria crecer cientos de canvas. El callback del
+                // MutationObserver corre en microtarea, cuando el constructor
+                // de Mapbox ya termino y antes de que el navegador pinte el
+                // lote, asi que los clones no llegan ni a maquetarse.
+                rxPerfPodarMapas();
                 const t = Date.now();
                 if (t - _rxPerfUltimo < 3000) return;
                 _rxPerfUltimo = t;
@@ -6129,7 +6117,7 @@ ta.value = '';
         // el mismo CSS otra vez obliga al navegador a reparsearlo. Solo cambia
         // si de verdad cambio (tema/claro-oscuro).
         if (el.textContent !== cssPerf) el.textContent = cssPerf;
-        try { rxPerfVigilar(true); rxPerfIdle(rxPerfOptimizaDom); } catch (_) { /* noop */ }
+        try { rxPerfPodarMapas(document); rxPerfVigilar(true); rxPerfIdle(rxPerfOptimizaDom); } catch (_) { /* noop */ }
     }
     /* --- Remapeo de colores literales (v6.19.6) -------------------------
      * Solo ~9% de las reglas de la plataforma traen color literal, pero son
