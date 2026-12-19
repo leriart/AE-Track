@@ -106,8 +106,8 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
     ok('observer de la pagina con throttle de 3 s y pausa oculta',
         /t - _rxPerfUltimo < 3000/.test(src) && /if \(document\.hidden\) return;/.test(src));
     ok('observer poda los clones de Mapbox en cuanto aparecen',
-        /function rxPerfPodarMapas\(/.test(src) && /function rxPerfProgramaPodarMapas\(/.test(src) &&
-        /_rxPerfObs = new MutationObserver\([\s\S]{0,900}rxPerfProgramaPodarMapas\(\);/.test(src) &&
+        /function rxPerfPodarMapas\(/.test(src) &&
+        /_rxPerfObs = new MutationObserver\([\s\S]{0,900}rxPerfPodarMapas\(\);/.test(src) &&
         /rxPerfPodarMapas\(document\);/.test(src));
     ok('al volver la pestana visible se recoge lo pendiente',
         /if \(APP\.config\.rendimientoPagina\) \{[\s\S]{0,220}rxPerfOptimizaDom\(\)/.test(src));

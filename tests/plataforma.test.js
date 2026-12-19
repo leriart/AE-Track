@@ -126,7 +126,7 @@ ok('reestilizado: hereda el acento de la plataforma solo si esta activo',
 ok('reestilizado: emite !important en las declaraciones',
     /\+ ' !important;'/.test(src) && /rxPaginaToken\(RX_PAGINA_MAPA\[v\], P, acc, acc2, accD\)/.test(src));
 ok('reestilizado: aplica sobre :root,html,body',
-    /el\.textContent = ':root,html,body\{/.test(src));
+    /(?:el\.textContent|cssEstilo) = ':root,html,body\{/.test(src));
 ok('reestilizado: mapea los tokens del tema a la paleta',
     /const RX_PAGINA_MAPA = \{/.test(src) && /function rxPaginaToken\(/.test(src));
 ok('reestilizado: cubre los tokens base del tema de la plataforma',
@@ -753,7 +753,8 @@ ok('remap: no reanaliza lo ya hecho y solo repinta variables al cambiar tema',
     !/_rxDocHecho/.test(src));
 ok('remap: no reescribe una hoja si su contenido no cambio (evita reparseo)',
     /function rxHojaSet\(/.test(src) && /el\.__rondoTxt === txt/.test(src) &&
-    /rxHojaSet\('rondo-var-plataforma'/.test(src));
+    /rxHojaSet\('rondo-var-plataforma'/.test(src) &&
+    /if \(el\.textContent !== cssEstilo\) el\.textContent = cssEstilo;/.test(src));
 ok('remap: el barrido de estilos inline no repite nodos ya vistos',
     /_rxSueltosVistos = new WeakSet\(\)/.test(src) && /_rxSueltosVistos\.has\(el\)/.test(src));
 ok('remap: no pierde las hojas que cargan tarde (<link> .sheet nulo)',
