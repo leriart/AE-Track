@@ -763,6 +763,53 @@ ok('remap: sin reescaneo periodico de todo el documento',
     !/setInterval\([^)]*rxProgramarColoresPagina\(true\)/.test(src) &&
     !/_rxColorSig/.test(src));
 
+// Hojas construidas (adoptedStyleSheets): sin nodos <style> grandes en <head>
+// y sin reparsear 230 KB cuando la plataforma anade una regla nueva.
+(function () {
+    function FakeSheet() { this._r = []; }
+    FakeSheet.prototype.replaceSync = function (t) {
+        this._r = String(t || '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => ({ cssText: x }));
+    };
+    FakeSheet.prototype.insertRule = function (rule, idx) {
+        const at = (idx == null) ? this._r.length : idx;
+        this._r.splice(at, 0, { cssText: rule });
+        return at;
+    };
+    Object.defineProperty(FakeSheet.prototype, 'cssRules', { get() { return this._r; } });
+    const code = 'const els = {}; let creados = 0; const hijos = [];\n' +
+        'const head = { children: hijos, appendChild: (e) => { hijos.push(e); e.parentNode = head; return e; } };\n' +
+        'const document = { head: head, documentElement: head, adoptedStyleSheets: [], ' +
+        'getElementById: (id) => els[id] || null, ' +
+        'createElement: () => { creados++; return { id: "", textContent: "", parentNode: null }; } };\n' +
+        'const window = { matchMedia: () => ({ matches: false }) };\n' + bloqueCSS +
+        '\nreturn { set: rxHojaSet, anexar: rxHojaAnexar, fin: rxMantenerAlFinal, soltar: rxSoltarAdoptadas,' +
+        ' doc: document, creados: () => creados };';
+    let H;
+    try { H = new Function('CSSStyleSheet', code)(FakeSheet); } catch (e) { H = null; }
+    ok('adoptadas: el arnes compila', !!H);
+    if (!H) return;
+    const sh1 = H.anexar('rondo-colores-pagina', '.a{color:red}\n.b{color:blue}');
+    ok('adoptadas: los colores usan CSSStyleSheet y no crean <style>',
+        !!sh1 && H.doc.adoptedStyleSheets.length === 1 && H.creados() === 0 &&
+        H.doc.adoptedStyleSheets[0].cssRules.length === 2);
+    H.anexar('rondo-colores-pagina', '.c{color:green}');
+    ok('adoptadas: anexar inserta sin reescribir la hoja entera',
+        H.doc.adoptedStyleSheets.length === 1 &&
+        H.doc.adoptedStyleSheets[0].cssRules.length === 3);
+    H.set('rondo-tokens-pagina', ':root{--rpg-x:red}');
+    H.set('rondo-tokens-pagina', ':root{--rpg-x:red}');
+    ok('adoptadas: tokens se crean una vez y no duplican la hoja',
+        H.doc.adoptedStyleSheets.length === 2 && H.creados() === 0);
+    ok('adoptadas: con hojas construidas no hay que mover nada en <head>',
+        H.fin() === false && H.creados() === 0);
+    H.soltar();
+    ok('adoptadas: al desactivar se retiran las hojas construidas',
+        H.doc.adoptedStyleSheets.length === 0);
+    ok('adoptadas: el codigo conserva el fallback a <style> para navegadores sin soporte',
+        /function rxHojaRondo\(/.test(src) && /el\.textContent \+= txt;/.test(src) &&
+        /if \(rxAdoptadasSoportadas\(\)\) return false;/.test(src));
+})();
+
 ok('detecta la pantalla de login',
     /function rxEnLogin\(/.test(src) && /getElementById\('login_body'\)/.test(src) &&
     /getElementById\('monitoring_body'\)/.test(src));

@@ -1216,6 +1216,76 @@
     let _rxUltimoN = -1;
     let _rxTimer = 0;
     let _rxCompCSS = '';
+    // Hojas de tema en hojas construidas (adoptedStyleSheets) cuando el
+    // navegador las soporta: no ocupan sitio en <head>, la cascada las deja
+    // despues de las hojas del documento (no hay que moverlas ni reinsertarlas
+    // al cargar CSS de la plataforma) y las reglas nuevas se anaden con
+    // insertRule sin reescribir/reparsear toda la hoja (~230 KB).
+    let _rxAdoptadasOk = null;
+    let _rxHojasAdoptadas = null;
+    let _rxTxtAdoptadas = typeof WeakMap === 'function' ? new WeakMap() : null;
+    const RX_ADOPTADAS_IDS = {
+        colores: 'rondo-colores-pagina',
+        tokens: 'rondo-tokens-pagina',
+        varPlat: 'rondo-var-plataforma'
+    };
+    const RX_ADOPTADAS_ORDEN = ['colores', 'tokens', 'varPlat'];
+    function rxAdoptadasSoportadas() {
+        if (_rxAdoptadasOk !== null) return _rxAdoptadasOk;
+        try {
+            _rxAdoptadasOk = typeof CSSStyleSheet === 'function' &&
+                !!document.adoptedStyleSheets &&
+                typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
+                typeof CSSStyleSheet.prototype.insertRule === 'function';
+        } catch (_) { _rxAdoptadasOk = false; }
+        return _rxAdoptadasOk;
+    }
+    function rxClaveAdoptada(id) {
+        if (id === 'rondo-colores-pagina') return 'colores';
+        if (id === 'rondo-tokens-pagina') return 'tokens';
+        if (id === 'rondo-var-plataforma') return 'varPlat';
+        return '';
+    }
+    function rxRefrescarAdoptadas() {
+        try {
+            if (!rxAdoptadasSoportadas() || !_rxHojasAdoptadas) return;
+            const actuales = Array.prototype.slice.call(document.adoptedStyleSheets || []).filter((s) => {
+                for (let i = 0; i < RX_ADOPTADAS_ORDEN.length; i++) {
+                    if (_rxHojasAdoptadas[RX_ADOPTADAS_ORDEN[i]] === s) return false;
+                }
+                return true;
+            });
+            const orden = RX_ADOPTADAS_ORDEN.map((k) => _rxHojasAdoptadas[k]).filter(Boolean);
+            document.adoptedStyleSheets = actuales.concat(orden);
+        } catch (_) { /* noop */ }
+    }
+    function rxHojaAdoptada(clave) {
+        if (!rxAdoptadasSoportadas()) return null;
+        if (!_rxHojasAdoptadas) _rxHojasAdoptadas = {};
+        if (_rxHojasAdoptadas[clave]) return _rxHojasAdoptadas[clave];
+        try {
+            const sh = new CSSStyleSheet();
+            _rxHojasAdoptadas[clave] = sh;
+            const id = RX_ADOPTADAS_IDS[clave];
+            const legacy = id ? document.getElementById(id) : null;
+            if (legacy && legacy.parentNode) legacy.parentNode.removeChild(legacy);
+            rxRefrescarAdoptadas();
+            return sh;
+        } catch (_) { return null; }
+    }
+    function rxSoltarAdoptadas() {
+        try {
+            if (_rxHojasAdoptadas && document.adoptedStyleSheets) {
+                const ours = RX_ADOPTADAS_ORDEN.map((k) => _rxHojasAdoptadas[k]).filter(Boolean);
+                if (ours.length) {
+                    document.adoptedStyleSheets = Array.prototype.slice.call(document.adoptedStyleSheets)
+                        .filter((s) => ours.indexOf(s) < 0);
+                }
+            }
+        } catch (_) { /* noop */ }
+        _rxHojasAdoptadas = null;
+        if (typeof WeakMap === 'function') _rxTxtAdoptadas = new WeakMap();
+    }
     function rxHojaRondo(id) {
         let el = document.getElementById(id);
         if (!el) {
@@ -1229,14 +1299,50 @@
     // obliga al navegador a REPARSEAR la hoja entera y a recalcular estilos de
     // toda la plataforma: en cada pasada eso se notaba como "pesado".
     function rxHojaSet(id, txt) {
+        const clave = rxClaveAdoptada(id);
+        if (clave) {
+            const sh = rxHojaAdoptada(clave);
+            if (sh) {
+                if (_rxTxtAdoptadas && _rxTxtAdoptadas.get(sh) === txt) return sh;
+                try {
+                    sh.replaceSync(txt);
+                    if (_rxTxtAdoptadas) _rxTxtAdoptadas.set(sh, txt);
+                    return sh;
+                } catch (_) { /* cae al style element */ }
+            }
+        }
         const el = rxHojaRondo(id);
         if (el.__rondoTxt === txt) return el;
         el.textContent = txt;
         el.__rondoTxt = txt;
         return el;
     }
-    // Anexa a una hoja (colores) sin reescribir lo ya puesto: crece con CSS-in-JS.
+    // Anexa a una hoja (colores). En modo adopted inserta regla a regla sin
+    // reparsear la hoja acumulada; en navegadores viejos usa textContent.
     function rxHojaAnexar(id, txt) {
+        if (id === 'rondo-colores-pagina') {
+            const sh = rxHojaAdoptada('colores');
+            if (sh) {
+                const s = String(txt || '');
+                try {
+                    const tmp = new CSSStyleSheet();
+                    tmp.replaceSync(s);
+                    const rs = tmp.cssRules;
+                    let fallo = false;
+                    for (let i = 0; i < rs.length; i++) {
+                        try { sh.insertRule(rs[i].cssText, sh.cssRules.length); }
+                        catch (_) { fallo = true; break; }
+                    }
+                    if (!fallo) return sh;
+                } catch (_) { /* intenta reconstruir abajo */ }
+                try {
+                    let full = '';
+                    for (let i = 0; i < sh.cssRules.length; i++) full += sh.cssRules[i].cssText + '\n';
+                    sh.replaceSync(full + s);
+                    return sh;
+                } catch (_) { /* cae al style element */ }
+            }
+        }
         const el = rxHojaRondo(id);
         el.textContent += txt;
         el.__rondoTxt = el.textContent;
@@ -1269,6 +1375,7 @@
     function rxDesactivarColores() {
         rxRestaurarInline();
         rxRestaurarLiterales();
+        rxSoltarAdoptadas();
         _rxVarsPlat = null; _rxVarsLista = null; _rxVarsHojas = null;
         ['rondo-colores-pagina', 'rondo-tokens-pagina', 'rondo-var-plataforma'].forEach((id) => {
             const el = document.getElementById(id);
@@ -1311,6 +1418,9 @@
     // blanco. Solo se mueve si hace falta (reinsertar reparsea la hoja).
     function rxMantenerAlFinal() {
         try {
+            // Con adoptedStyleSheets las hojas de tema ya van despues de las del
+            // documento y no se mueven; mover la hoja grande reparseaba 230 KB.
+            if (rxAdoptadasSoportadas()) return false;
             const head = document.head || document.documentElement;
             const col = document.getElementById('rondo-colores-pagina');
             if (!col || !head || !head.children) return false;
