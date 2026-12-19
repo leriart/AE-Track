@@ -85,6 +85,9 @@
             // Sello de version de los datos: el intervalo de 1 s repinta la
             // pestaña solo cuando cambia, no en cada tic (ver 39).
             APP.rev = (APP.rev || 0) + 1;
+            // Modo ligero abierto: sincroniza su canvas/lista con los datos
+            // recien llegados sin abrir otro polling.
+            try { if (typeof rxLigeroSync === 'function') rxLigeroSync(); } catch (_) { /* noop */ }
             // Panel oculto: no se pinta nada (el reloj de 1 s tambien se
             // detiene). Al abrirlo, _paintRev = 0 fuerza el primer repintado.
             if (!APP.panelHidden) paintPanel();

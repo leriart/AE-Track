@@ -85,6 +85,9 @@
         // pintan, imagenes diferidas, transiciones baratas). No toca la red ni
         // el JS de la plataforma; se apaga desde Ajustes.
         rendimientoPagina: true,
+        // v8.18: abre el monitoreo en modo ligero (mapa Canvas 2D y lista
+        // virtualizada) al iniciar. Opt-in: apagado por defecto.
+        modoLigero: false,
         idiomaPlataforma: false,
         escalaUI: 1,
         contornos: true,

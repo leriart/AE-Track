@@ -251,6 +251,10 @@
     {
       "file": "62-correo-alertas.js",
       "chunk": "ui"
+    },
+    {
+      "file": "63-modo-ligero.js",
+      "chunk": "ui"
     }
   ]
 }

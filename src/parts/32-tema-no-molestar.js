@@ -1820,6 +1820,9 @@
         // v6.19.3: remap de los colores literales de la plataforma (una vez;
         // despues solo se repintan las variables al cambiar de tema).
         try { rxProgramarColoresPagina(); } catch (_) { /* noop */ }
+        // v8.18: si el modo ligero esta abierto, sus colores salen de las
+        // variables --rondo-*; se refrescan al cambiar de tema.
+        try { if (typeof rxLigeroSync === 'function') rxLigeroSync(); } catch (_) { /* noop */ }
     }
     // Normaliza el factor de escala de UI a uno de los valores permitidos.
     const ESCALAS_UI = [1, 1.15, 1.3, 1.5];

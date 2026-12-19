@@ -102,6 +102,7 @@
             '<button id="rondo-rendimientos" class="rondo-tool" data-tabs="dash,unidades,alertas,zonas" title="Rendimientos: km y tiempo en movimiento entre cada parada, desde una geocerca o punto de partida"><span class="rondo-usym">' + UIS.route + '</span> Rendimientos</button>' +
             '<button id="rondo-velocidad" class="rondo-tool" data-tabs="dash,unidades,alertas,zonas" title="Velocidad promedio: pega una lista de numeros economicos y calcula la velocidad media de cada unidad en un periodo"><span class="rondo-usym">' + UIS.speed + '</span> Velocidad promedio</button>' +
             '<button id="rondo-masivo" class="rondo-tool" data-tabs="dash,unidades,alertas,zonas" title="Reportes masivos de recorridos: un informe nativo por unidad, descargado automaticamente"><span class="rondo-usym">' + UIS.export + '</span> Recorridos masivos</button>' +
+            '<button id="rondo-ligero" class="rondo-tool" title="Modo ligero: monitoreo full-screen con Canvas 2D y lista virtualizada (menos RAM y repintado)"><span class="rondo-usym">' + UIS.map + '</span> Modo ligero</button>' +
             '<button id="rondo-csv-al" class="rondo-tool rondo-tool-ico" data-tabs="alertas" title="Exportar el historial de avisos a CSV"><span class="rondo-usym">' + UIS.alertas + '</span></button>' +
             '<button id="rondo-verif" class="rondo-tool rondo-tool-ico" data-tabs="unidades" title="Abrir solo las ventanas seleccionadas"><span class="rondo-usym">' + UIS.check + '</span></button>' +
             '<button id="rondo-captura" class="rondo-tool rondo-tool-ico" data-tabs="unidades" title="Capturar las ventanas abiertas"><span class="rondo-usym">' + UIS.expand + '</span></button>' +
@@ -697,6 +698,7 @@
             '<span id="rondo-plat-info" style="font-size:11px;color:var(--rondo-fg-dim);display:block;margin:-2px 0 6px"></span>' +
             checkRow('c-estilo-pag', 'Aplicar el estilo de Rondo a la pagina (experimental)') +
             checkRow('c-rendimiento-pag', 'Modo rendimiento de la pagina (menos repintado)') +
+            checkRow('c-modo-ligero', 'Abrir el modo ligero de monitoreo al iniciar') +
             checkRow('c-idioma-plat', 'Usar el idioma de la plataforma para la voz') +
             checkRow('c-coords', 'Mostrar lat/lon en unidades') +
             checkRow('c-contornos', 'Remarcar contornos de ventanas abiertas') +
