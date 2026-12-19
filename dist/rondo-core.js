@@ -491,7 +491,7 @@
     // @version del propio archivo en el arranque (ver autodetectarVER()).
     // Mantener sincronizado al bumpear la version (tests/ui.test.js lo
     // verifica).
-    const VER = '8.17.3';
+    const VER = '8.18.0';
     const UPDATE_URL = 'https://raw.githubusercontent.com/leriart/AE-Track/main/rondo.user.js';
     const UPDATE_URL_DEV = 'https://raw.githubusercontent.com/leriart/AE-Track/dev/rondo.user.js';
     const UPDATE_CHANGELOGS_API = 'https://api.github.com/repos/leriart/AE-Track/contents/changelogs';
@@ -726,6 +726,9 @@
         // pintan, imagenes diferidas, transiciones baratas). No toca la red ni
         // el JS de la plataforma; se apaga desde Ajustes.
         rendimientoPagina: true,
+        // v8.18: abre el monitoreo en modo ligero (mapa Canvas 2D y lista
+        // virtualizada) al iniciar. Opt-in: apagado por defecto.
+        modoLigero: false,
         idiomaPlataforma: false,
         escalaUI: 1,
         contornos: true,

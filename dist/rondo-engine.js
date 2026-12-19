@@ -3630,6 +3630,9 @@ ta.value = '';
             // Sello de version de los datos: el intervalo de 1 s repinta la
             // pestaña solo cuando cambia, no en cada tic (ver 39).
             APP.rev = (APP.rev || 0) + 1;
+            // Modo ligero abierto: sincroniza su canvas/lista con los datos
+            // recien llegados sin abrir otro polling.
+            try { if (typeof rxLigeroSync === 'function') rxLigeroSync(); } catch (_) { /* noop */ }
             // Panel oculto: no se pinta nada (el reloj de 1 s tambien se
             // detiene). Al abrirlo, _paintRev = 0 fuerza el primer repintado.
             if (!APP.panelHidden) paintPanel();
@@ -7142,6 +7145,9 @@ ta.value = '';
         // v6.19.3: remap de los colores literales de la plataforma (una vez;
         // despues solo se repintan las variables al cambiar de tema).
         try { rxProgramarColoresPagina(); } catch (_) { /* noop */ }
+        // v8.18: si el modo ligero esta abierto, sus colores salen de las
+        // variables --rondo-*; se refrescan al cambiar de tema.
+        try { if (typeof rxLigeroSync === 'function') rxLigeroSync(); } catch (_) { /* noop */ }
     }
     // Normaliza el factor de escala de UI a uno de los valores permitidos.
     const ESCALAS_UI = [1, 1.15, 1.3, 1.5];
