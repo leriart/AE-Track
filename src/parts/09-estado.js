@@ -112,6 +112,11 @@
         revelado: readObject(LS.revelado, {})
     };
     APP.panelHidden = !APP.config.panelVisible;
+    // v8.18.1: el modo ligero superpuesto se retiro; si quedo la clave en
+    // configuraciones guardadas, se limpia para no arrastrarla en backups.
+    if (Object.prototype.hasOwnProperty.call(APP.config, 'modoLigero')) {
+        try { delete APP.config.modoLigero; writeJSON(LS.cfg, APP.config); } catch (_) { /* noop */ }
+    }
     APP.orden = readSessionArray(SS.orden, [], null);
     APP.ordenModo = '';
     APP.barra.botones = Object.assign({ main: true, panel: true, close: true }, APP.barra.botones || {});

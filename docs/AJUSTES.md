@@ -6,7 +6,7 @@ Referencia generada automaticamente desde `DEFAULTS`
 usa `APP.config`, asi que puedes consultarla desde la consola del navegador
 (`APP.config.pollMs`).
 
-Total: **110 claves**.
+Total: **109 claves**.
 
 | Clave | Tipo | Valor por defecto | Descripcion |
 | --- | --- | --- | --- |
@@ -64,7 +64,6 @@ Total: **110 claves**.
 | `temaPlataforma` | boolean | `false` | v6.0.14: heredar el color de acento del skin de la plataforma (AE-Track/Wialon) para que el panel combine con la pagina. Opt-in. |
 | `estiloPagina` | boolean | `false` | v6.9.1: reestiliza la pagina de la plataforma con la paleta de Rondo (experimental, opt-in). Cubre acento, superficies, texto y bordes; se aplica con !important sobre :root,html,body y respeta el tema claro/oscuro. |
 | `rendimientoPagina` | boolean | `true` | composicion (fuera desenfoques, filas/listas fuera de pantalla no se pintan, imagenes diferidas, transiciones baratas). No toca la red ni el JS de la plataforma; se apaga desde Ajustes. |
-| `modoLigero` | boolean | `false` | v8.18: abre el monitoreo en modo ligero (mapa Canvas 2D y lista virtualizada) al iniciar. Opt-in: apagado por defecto. |
 | `idiomaPlataforma` | boolean | `false` |  |
 | `escalaUI` | number | `1` |  |
 | `contornos` | boolean | `true` |  |

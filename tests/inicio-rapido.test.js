@@ -107,8 +107,10 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
         /t - _rxPerfUltimo < 3000/.test(src) && /if \(document\.hidden\) return;/.test(src));
     ok('observer poda los clones de Mapbox en cuanto aparecen',
         /function rxPerfPodarMapas\(/.test(src) &&
-        /_rxPerfObs = new MutationObserver\([\s\S]{0,900}rxPerfPodarMapas\(\);/.test(src) &&
-        /rxPerfPodarMapas\(document\);/.test(src));
+        /function rxPerfDesactivarMapboxFallo\(/.test(src) &&
+        /function rxPerfPodaMapas\(/.test(src) &&
+        /if \(tocaMapa\) rxPerfPodaMapas\(\);/.test(src) &&
+        /rxPerfPodaMapas\(document\);/.test(src));
     ok('al volver la pestana visible se recoge lo pendiente',
         /if \(APP\.config\.rendimientoPagina\) \{[\s\S]{0,220}rxPerfOptimizaDom\(\)/.test(src));
     ok('la capa no reescribe CSS identico',

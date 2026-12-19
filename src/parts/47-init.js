@@ -97,9 +97,6 @@
         // Carga en background (no bloquea el inicio). Sin URL por defecto -> queda inactivo.
         cargarRiesgo();
         restartTimers();
-        try {
-            if (APP.config.modoLigero && typeof rxLigeroAbrir === 'function') rxLigeroAbrir();
-        } catch (_) { /* noop */ }
         if (primerUso) {
             setTimeout(abrirBienvenida, 900);
         }

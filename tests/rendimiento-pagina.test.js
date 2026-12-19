@@ -39,6 +39,7 @@ const partes = [
     extraerConst('RX_PERF_MAPA_SEL'),
     extraerConst('RX_PERF_MIN_HIJOS'),
     extraerFuncion('rxPerfEsRondo'),
+    extraerFuncion('rxPerfDesactivarMapboxFallo'),
     extraerFuncion('rxPerfPodarMapas'),
     extraerFuncion('rxPerfLazyImgs'),
     extraerFuncion('rxPerfMarcaListas'),
@@ -48,8 +49,9 @@ if (partes.some((p) => !p)) {
     console.error('No se encontro la capa de rendimiento de la pagina en ' + ARCHIVO);
     process.exit(1);
 }
-const code = partes.join('\n') +
-    '\nreturn {rxPerfEsRondo,rxPerfPodarMapas,rxPerfLazyImgs,rxPerfMarcaListas,rxPerfResumen};';
+const codeBase = partes.join('\n');
+const code = codeBase +
+    '\nreturn {rxPerfEsRondo,rxPerfDesactivarMapboxFallo,rxPerfPodarMapas,rxPerfLazyImgs,rxPerfMarcaListas,rxPerfResumen};';
 
 let fallos = 0;
 function ok(nombre, cond, extra) {
@@ -150,6 +152,26 @@ function lista(n, opts) {
         querySelectorAll() { throw new Error('dom roto'); }
     };
     ok('mapbox: un DOM roto no rompe la poda', mod.rxPerfPodarMapas(roto) === 0);
+}
+
+// ── Freno del bucle Mapbox cuando WebGL falla ──────────────────────────
+{
+    let destruida = false;
+    const capaFallo = { mbMap: null, initMapbox() {}, destroy() { destruida = true; } };
+    const capaOk = { mbMap: {}, initMapbox() {}, destroy() { throw new Error('no debe destruirse'); } };
+    const mod = { map: { getLayers: () => ({ getArray: () => [capaOk, capaFallo] }) } };
+    const PAGE = { WebCMS: { modules: { monitoring_map: mod } } };
+    const ff = new Function('PAGE', codeBase + '\nreturn rxPerfDesactivarMapboxFallo;');
+    const fn = ff(PAGE);
+    ok('mapbox: destruye solo la capa sin mbMap (WebGL fallido)', fn() === true && destruida);
+    ok('mapbox: no toca la capa con mbMap inicializado',
+        (() => { let ok = true; const l = { mbMap: {}, initMapbox() {}, destroy() { ok = false; } };
+            const f = ff({ WebCMS: { modules: { monitoring_map: { map: { getLayers: () => ({ getArray: () => [l] }) } } } } });
+            return f() === false && ok; })());
+    const sinApi = ff({});
+    ok('mapbox: sin WebCMS/API no rompe y devuelve false', sinApi() === false);
+    const roto = ff({ WebCMS: { modules: { monitoring_map: { map: { getLayers() { throw new Error('x'); } } } } } });
+    ok('mapbox: un mapa malformado no rompe', roto() === false);
 }
 
 // ── Analisis de peso del DOM ───────────────────────────────────────────

@@ -15,7 +15,7 @@ datos que ya carga tu sesion y te avisa de todo lo importante.
 <div align="center">
 
 [![version](https://img.shields.io/badge/version-8.18.0-850D22?style=for-the-badge&labelColor=1f2330)](./changelogs/8.18.0.md)
-[![tests](https://img.shields.io/badge/tests-2621%20checks%20OK-43a047?style=for-the-badge&labelColor=1f2330)](./tests)
+[![tests](https://img.shields.io/badge/tests-2576%20checks%20OK-43a047?style=for-the-badge&labelColor=1f2330)](./tests)
 [![tampermonkey](https://img.shields.io/badge/Tampermonkey-compatible-f57c00?style=for-the-badge&labelColor=1f2330)](https://www.tampermonkey.net/)
 [![violentmonkey](https://img.shields.io/badge/Violentmonkey-compatible-f57c00?style=for-the-badge&labelColor=1f2330)](https://violentmonkey.github.io/)
 [![license](https://img.shields.io/badge/license-MIT-313849?style=for-the-badge&labelColor=1f2330)](./LICENSE)
@@ -159,11 +159,6 @@ Todo se guarda en tu navegador. No se envia nada a servidores propios.
   (Unidades y Riesgo usan tarjetas responsivas).
 - **8 pestañas** con los mismos iconos que la plataforma AE-Track
   (Ant Design, SVG inline, sin fuente externa).
-- **Modo ligero (opt-in)**: vista de monitoreo a pantalla completa con un
-  unico mapa **Canvas 2D** (tiles OSM con cache LRU), lista de unidades
-  **virtualizada** y datos del mismo refresco de Rondo. Oculta el DOM pesado de
-  la plataforma mientras esta activo; se abre desde el boton **Modo ligero**
-  o con la opcion de Ajustes. Ver [Modo ligero](./docs/MODO_LIGERO.md).
 - **Lista vigilada** editable desde el menu unificado **Unidades y rutas**
   (agregar, pegar, destinos/rutas multipunto, orden de ventanas, **buscador de
   la lista** por eco/placa/destino), con **perfiles de configuracion**,
@@ -426,7 +421,7 @@ node tests/syntax.test.js
 node tests/extraer_patrones.test.js
 ```
 
-**33 suites, ~2621 checks** que verifican geodesica, Douglas-Peucker, DBSCAN,
+**32 suites, ~2576 checks** que verifican geodesica, Douglas-Peucker, DBSCAN,
 A* ponderado, deteccion de punto de partida, paradas con jitter GPS,
 odometro, orden de la tabla, escala de UI, parseo de version, trazado
 automatico de rutas, calculo de ETA, estado de ruta, modo caravana

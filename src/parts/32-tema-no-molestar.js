@@ -604,6 +604,39 @@
             else setTimeout(fn, 300);
         } catch (_) { try { setTimeout(fn, 300); } catch (_) { /* noop */ } }
     }
+    // Cuando la capa vectorial de Mapbox no pudo crear WebGL, la plataforma la
+    // reintenta en cada render (cientos de clones/segundo). Si el modulo de
+    // monitoreo es accesible y la capa no tiene mbMap, se destruye una sola
+    // vez: destroy marca la capa como destroyed (initMapbox sale sin crear
+    // DOM) y retira su contenedor. El mapa visible es OpenLayers y no cambia.
+    // Si no hay acceso al modulo, la poda de clones sigue siendo el respaldo.
+    function rxPerfDesactivarMapboxFallo() {
+        try {
+            const P = (typeof PAGE !== 'undefined' && PAGE) ? PAGE : null;
+            const W = P && P.WebCMS;
+            const mods = W && W.modules;
+            const mod = (mods && mods.monitoring_map) || null;
+            const map = mod && (mod.map || (typeof mod.get_map === 'function' ? mod.get_map() : null));
+            if (!map || typeof map.getLayers !== 'function') return false;
+            const grupo = map.getLayers();
+            if (!grupo || typeof grupo.getArray !== 'function') return false;
+            const capas = grupo.getArray() || [];
+            let tocadas = 0;
+            for (let i = 0; i < capas.length; i++) {
+                const l = capas[i];
+                if (!l || typeof l.initMapbox !== 'function' || l.mbMap) continue;
+                try {
+                    if (typeof l.destroy === 'function') l.destroy();
+                    else {
+                        l.destroyed = true;
+                        if (l.container && l.container.parentNode) l.container.parentNode.removeChild(l.container);
+                    }
+                    tocadas++;
+                } catch (_) { /* noop */ }
+            }
+            return tocadas > 0;
+        } catch (_) { return false; }
+    }
     // Poda los clones de la capa Mapbox de la plataforma. Cuando WebGL no
     // inicia, OpenLayers reintenta crear el mapa y cada intento deja un
     // `mapboxgl-canary`, un `mapboxgl-canvas-container` y un
@@ -636,6 +669,20 @@
                 }
             }
         } catch (_) { /* noop */ }
+        return quitados;
+    }
+    // Envuelve la poda: si ya se retiraron clones (el constructor de Mapbox
+    // esta fallando), intenta frenar el bucle desactivando la capa una sola
+    // vez. Si la API interna no esta disponible, la poda sigue actuando.
+    let _rxPerfMapaPodados = 0, _rxPerfMapaIntentos = 0, _rxPerfMapaFrenado = false;
+    function rxPerfPodaMapas(raiz) {
+        const quitados = rxPerfPodarMapas(raiz);
+        if (!quitados) return 0;
+        _rxPerfMapaPodados += quitados;
+        if (!_rxPerfMapaFrenado && _rxPerfMapaIntentos < 4 && _rxPerfMapaPodados >= 3) {
+            _rxPerfMapaIntentos++;
+            try { if (rxPerfDesactivarMapboxFallo()) _rxPerfMapaFrenado = true; } catch (_) { /* noop */ }
+        }
         return quitados;
     }
     // Imagenes fuera de pantalla: el navegador no las descarga hasta que se
@@ -686,7 +733,7 @@
     // demanda en Diagnostico, no en cada lote de mutaciones.
     function rxPerfOptimizaDom() {
         if (!(APP.config && APP.config.rendimientoPagina) || !document.body) return;
-        rxPerfPodarMapas(document);
+        rxPerfPodaMapas(document);
         rxPerfLazyImgs(document.body);
         rxPerfMarcaListas(document.body);
     }
@@ -723,7 +770,7 @@
                 return;
             }
             if (_rxPerfObs || typeof MutationObserver !== 'function' || !document.body) return;
-            _rxPerfObs = new MutationObserver(() => {
+            _rxPerfObs = new MutationObserver((muts) => {
                 // Con la pestana oculta no se pinta nada: tampoco se optimiza.
                 // Y 3 s de margen bastan para que listas/mapas terminen de
                 // cambiar sin recorrer el DOM en cada lote de mutaciones.
@@ -735,7 +782,26 @@
                 // MutationObserver corre en microtarea, cuando el constructor
                 // de Mapbox ya termino y antes de que el navegador pinte el
                 // lote, asi que los clones no llegan ni a maquetarse.
-                rxPerfPodarMapas();
+                let tocaMapa = false;
+                for (let i = 0; i < muts.length && !tocaMapa; i++) {
+                    const m = muts[i];
+                    const t = m.target;
+                    if (t && t.classList && t.classList.contains('mapboxgl-map')) { tocaMapa = true; break; }
+                    const add = m.addedNodes;
+                    if (add) {
+                        for (let j = 0; j < add.length; j++) {
+                            const n = add[j];
+                            if (n && n.classList && (n.classList.contains('mapboxgl-map') ||
+                                n.classList.contains('mapboxgl-canary') ||
+                                n.classList.contains('mapboxgl-canvas-container') ||
+                                n.classList.contains('mapboxgl-control-container'))) {
+                                tocaMapa = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (tocaMapa) rxPerfPodaMapas();
                 const t = Date.now();
                 if (t - _rxPerfUltimo < 3000) return;
                 _rxPerfUltimo = t;
@@ -771,7 +837,9 @@
             // El scroll suave va por el hilo principal: fuera.
             'html{scroll-behavior:auto !important;}',
             // Filas/cartas fuera de pantalla: no se calculan ni se pintan.
-            '.wui2-list_row,.wui-list_item,.ant-table-row,.ant-list-item,.ant-select-item,' +
+            // La lista de unidades de STS mide 50px por fila (medido en vivo).
+            '.wui2-list_row{content-visibility:auto;contain-intrinsic-size:auto 50px;}',
+            '.wui-list_item,.ant-table-row,.ant-list-item,.ant-select-item,' +
                 '.ant-table-tbody>tr,.wui2-list_group-row{content-visibility:auto;contain-intrinsic-size:auto 38px;}',
             // Cada fila se pinta aislada: un cambio dentro no refluye el resto.
             '.wui2-list_row,.wui-list_item,.ant-table-row{contain:layout style paint;}',
@@ -795,7 +863,7 @@
         // el mismo CSS otra vez obliga al navegador a reparsearlo. Solo cambia
         // si de verdad cambio (tema/claro-oscuro).
         if (el.textContent !== cssPerf) el.textContent = cssPerf;
-        try { rxPerfPodarMapas(document); rxPerfVigilar(true); rxPerfIdle(rxPerfOptimizaDom); } catch (_) { /* noop */ }
+        try { rxPerfPodaMapas(document); rxPerfVigilar(true); rxPerfIdle(rxPerfOptimizaDom); } catch (_) { /* noop */ }
     }
     /* --- Remapeo de colores literales (v6.19.6) -------------------------
      * Solo ~9% de las reglas de la plataforma traen color literal, pero son
@@ -1712,6 +1780,9 @@
                     for (let j = 0; j < nodos.length; j++) {
                         const n = nodos[j];
                         if (!n || n.nodeType !== 1 || rxEsRondo(n)) continue;
+                        // El mapa Mapbox fallido se poda aparte; sus nodos
+                        // internos no necesitan pasar por el remap de color.
+                        if (n.closest && n.closest('.mapboxgl-map')) continue;
                         let esVentana = false, dentro = false, conEstilo = false;
                         try {
                             esVentana = !!(n.matches && n.matches(RX_VENTANA_SEL));
@@ -1820,9 +1891,6 @@
         // v6.19.3: remap de los colores literales de la plataforma (una vez;
         // despues solo se repintan las variables al cambiar de tema).
         try { rxProgramarColoresPagina(); } catch (_) { /* noop */ }
-        // v8.18: si el modo ligero esta abierto, sus colores salen de las
-        // variables --rondo-*; se refrescan al cambiar de tema.
-        try { if (typeof rxLigeroSync === 'function') rxLigeroSync(); } catch (_) { /* noop */ }
     }
     // Normaliza el factor de escala de UI a uno de los valores permitidos.
     const ESCALAS_UI = [1, 1.15, 1.3, 1.5];
