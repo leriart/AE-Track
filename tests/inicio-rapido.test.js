@@ -105,6 +105,12 @@ const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
         !!optimiza && optimiza.indexOf('rxPerfResumen') < 0);
     ok('observer de la pagina con throttle de 3 s y pausa oculta',
         /t - _rxPerfUltimo < 3000/.test(src) && /if \(document\.hidden\) return;/.test(src));
+    ok('observer poda los clones de Mapbox en cuanto aparecen',
+        /function rxPerfPodarMapas\(/.test(src) && /function rxPerfProgramaPodarMapas\(/.test(src) &&
+        /_rxPerfObs = new MutationObserver\([\s\S]{0,900}rxPerfProgramaPodarMapas\(\);/.test(src) &&
+        /rxPerfPodarMapas\(document\);/.test(src));
+    ok('al volver la pestana visible se recoge lo pendiente',
+        /if \(APP\.config\.rendimientoPagina\) \{[\s\S]{0,220}rxPerfOptimizaDom\(\)/.test(src));
     ok('la capa no reescribe CSS identico',
         /if \(el\.textContent !== cssPerf\) el\.textContent = cssPerf;/.test(src));
 

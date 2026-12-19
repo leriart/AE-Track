@@ -586,10 +586,10 @@
     const RX_PERF_RONDO_SEL = '#rondo-panel,#rondo-barra,#rondo-dialog,#rondo-toasts,#rondo-aviso,' +
         '#rondo-contexto,#rondo-modal,#rondo-config,#rondo-ayuda,#rondo-rail,#rondo-replay,#rondo-captura';
     // El mapa gestiona sus propias imagenes/animaciones: no se le toca.
-    const RX_PERF_MAPA_SEL = '.leaflet-container,.leaflet-pane,.MicrosoftMap,.wln-map,#map,.map,.map-container';
+    const RX_PERF_MAPA_SEL = '.leaflet-container,.leaflet-pane,.MicrosoftMap,.wln-map,.mapboxgl-map,#map,.map,.map-container';
     // A partir de cuantos hijos una lista se considera "grande".
     const RX_PERF_MIN_HIJOS = 40;
-    let _rxPerfObs = null, _rxPerfUltimo = 0;
+    let _rxPerfObs = null, _rxPerfUltimo = 0, _rxPerfMapaPend = false;
     function rxPerfEsRondo(el) {
         try { return !!(el && el.closest && el.closest(RX_PERF_RONDO_SEL)); } catch (_) { return false; }
     }
@@ -600,6 +600,58 @@
             if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 1500 });
             else setTimeout(fn, 300);
         } catch (_) { try { setTimeout(fn, 300); } catch (_) { /* noop */ } }
+    }
+    // Poda los clones de la capa Mapbox de la plataforma. Cuando WebGL no
+    // inicia, OpenLayers reintenta crear el mapa y cada intento deja un
+    // `mapboxgl-canary`, un `mapboxgl-canvas-container` y un
+    // `mapboxgl-control-container` nuevos dentro del mismo `.mapboxgl-map`:
+    // cientos de canvas de 1632x811 colgados del DOM y frames de ~90 ms.
+    // Se conserva el ultimo juego (el candidato valido) y se retiran los
+    // anteriores; si Mapbox funciona solo hay un juego y no se toca nada.
+    function rxPerfPodarMapas(raiz) {
+        let quitados = 0;
+        try {
+            const mapas = (raiz || document).querySelectorAll('.mapboxgl-map');
+            for (let i = 0; i < mapas.length; i++) {
+                const hijos = mapas[i].children;
+                if (!hijos || hijos.length < 4) continue;
+                const lista = Array.prototype.slice.call(hijos);
+                const vistos = {};
+                for (let j = lista.length - 1; j >= 0; j--) {
+                    const h = lista[j];
+                    if (!h || !h.classList) continue;
+                    let tipo = '';
+                    if (h.classList.contains('mapboxgl-canary')) tipo = 'canary';
+                    else if (h.classList.contains('mapboxgl-canvas-container')) tipo = 'canvas';
+                    else if (h.classList.contains('mapboxgl-control-container')) tipo = 'control';
+                    if (!tipo) continue;
+                    if (vistos[tipo]) {
+                        try { mapas[i].removeChild(h); quitados++; } catch (_) { /* noop */ }
+                    } else {
+                        vistos[tipo] = 1;
+                    }
+                }
+            }
+        } catch (_) { /* noop */ }
+        return quitados;
+    }
+    // La poda va en el siguiente frame (no en medio del constructor de
+    // Mapbox) y se agrupa para no repetirse si llegan varios lotes seguidos.
+    function rxPerfProgramaPodarMapas() {
+        if (_rxPerfMapaPend) return;
+        _rxPerfMapaPend = true;
+        const ejecutar = () => {
+            _rxPerfMapaPend = false;
+            if (!(APP.config && APP.config.rendimientoPagina)) return;
+            rxPerfPodarMapas();
+        };
+        try {
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(ejecutar);
+            else setTimeout(ejecutar, 60);
+        } catch (_) {
+            _rxPerfMapaPend = false;
+            try { setTimeout(ejecutar, 60); } catch (_) { /* noop */ }
+        }
     }
     // Imagenes fuera de pantalla: el navegador no las descarga hasta que se
     // acercan (menos red, menos memoria de imagenes decodificadas). Si el
@@ -649,6 +701,7 @@
     // demanda en Diagnostico, no en cada lote de mutaciones.
     function rxPerfOptimizaDom() {
         if (!(APP.config && APP.config.rendimientoPagina) || !document.body) return;
+        rxPerfPodarMapas(document);
         rxPerfLazyImgs(document.body);
         rxPerfMarcaListas(document.body);
     }
@@ -691,6 +744,10 @@
                 // cambiar sin recorrer el DOM en cada lote de mutaciones.
                 if (document.hidden) return;
                 if (!(APP.config && APP.config.rendimientoPagina)) return;
+                // La poda del mapa se hace en cuanto llega una mutacion: el
+                // bucle de Mapbox puede añadir clones cada ~90 ms y esperar
+                // 3 s dejaria crecer cientos de canvas.
+                rxPerfProgramaPodarMapas();
                 const t = Date.now();
                 if (t - _rxPerfUltimo < 3000) return;
                 _rxPerfUltimo = t;

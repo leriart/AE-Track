@@ -32,13 +32,14 @@ function extraerConst(nombre) {
 
 const RONDO = '#rondo-panel,#rondo-barra,#rondo-dialog,#rondo-toasts,#rondo-aviso,' +
     '#rondo-contexto,#rondo-modal,#rondo-config,#rondo-ayuda,#rondo-rail,#rondo-replay,#rondo-captura';
-const MAPA = '.leaflet-container,.leaflet-pane,.MicrosoftMap,.wln-map,#map,.map,.map-container';
+const MAPA = '.leaflet-container,.leaflet-pane,.MicrosoftMap,.wln-map,.mapboxgl-map,#map,.map,.map-container';
 
 const partes = [
     extraerConst('RX_PERF_RONDO_SEL'),
     extraerConst('RX_PERF_MAPA_SEL'),
     extraerConst('RX_PERF_MIN_HIJOS'),
     extraerFuncion('rxPerfEsRondo'),
+    extraerFuncion('rxPerfPodarMapas'),
     extraerFuncion('rxPerfLazyImgs'),
     extraerFuncion('rxPerfMarcaListas'),
     extraerFuncion('rxPerfResumen')
@@ -48,7 +49,7 @@ if (partes.some((p) => !p)) {
     process.exit(1);
 }
 const code = partes.join('\n') +
-    '\nreturn {rxPerfEsRondo,rxPerfLazyImgs,rxPerfMarcaListas,rxPerfResumen};';
+    '\nreturn {rxPerfEsRondo,rxPerfPodarMapas,rxPerfLazyImgs,rxPerfMarcaListas,rxPerfResumen};';
 
 let fallos = 0;
 function ok(nombre, cond, extra) {
@@ -119,6 +120,36 @@ function lista(n, opts) {
     // Segunda pasada: no se vuelve a marcar (idempotente).
     salida.length = 0;
     ok('listas: idempotente', mod.rxPerfMarcaListas(raiz) === 0 || salida.length === 0);
+}
+
+// ── Clones de la capa Mapbox (fallo WebGL) ─────────────────────────────
+{
+    const clases = [
+        'mapboxgl-canary', 'mapboxgl-canvas-container', 'mapboxgl-control-container',
+        'mapboxgl-canary', 'mapboxgl-canvas-container', 'mapboxgl-control-container',
+        'mapboxgl-marker'
+    ];
+    const hijos = clases.map((c) => ({ _c: c, classList: { contains: (x) => x === c } }));
+    const mapa = {
+        children: hijos,
+        removeChild(h) { const i = hijos.indexOf(h); if (i >= 0) hijos.splice(i, 1); return h; }
+    };
+    const raiz = { querySelectorAll: (sel) => (sel === '.mapboxgl-map' ? [mapa] : []) };
+    const mod = new Function('document', 'APP', code)({}, { config: { rendimientoPagina: true } });
+    const n = mod.rxPerfPodarMapas(raiz);
+    ok('mapbox: retira el juego de clones anterior', n === 3, 'n=' + n);
+    ok('mapbox: conserva el ultimo juego y los marcadores',
+        hijos.length === 4 && hijos[0]._c === 'mapboxgl-canary' &&
+        hijos[1]._c === 'mapboxgl-canvas-container' && hijos[2]._c === 'mapboxgl-control-container' &&
+        hijos[3]._c === 'mapboxgl-marker');
+    ok('mapbox: idempotente cuando ya no hay clones', mod.rxPerfPodarMapas(raiz) === 0);
+    const limpio = { children: clases.slice(0, 3).map((c) => ({ _c: c, classList: { contains: (x) => x === c } })) };
+    const raizLimpia = { querySelectorAll: () => [limpio] };
+    ok('mapbox: un mapa normal sin clones no se toca', mod.rxPerfPodarMapas(raizLimpia) === 0);
+    const roto = {
+        querySelectorAll() { throw new Error('dom roto'); }
+    };
+    ok('mapbox: un DOM roto no rompe la poda', mod.rxPerfPodarMapas(roto) === 0);
 }
 
 // ── Analisis de peso del DOM ───────────────────────────────────────────
